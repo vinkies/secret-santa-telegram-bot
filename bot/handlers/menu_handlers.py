@@ -123,13 +123,17 @@ COPY = {
         "settings_saved": "✅ Настройки сохранены.",
         "draw_notice": "🎲 В комнате «{title}» прошла жеребьёвка. Нажмите кнопку, чтобы узнать, кому дарить подарок.",
         "draw_error": "Не удалось провести жеребьёвку. Проверьте число готовых участников.",
-        "message_prompt": "💬 Напишите сообщение своему Тайному Санте. Я передам его анонимно только в этой игре (до 2000 символов).",
+        "message_prompt": "💬 Напишите сообщение своему Тайному Санте (до 2000 символов). Он увидит ваше имя Telegram и сможет ответить вам анонимно.",
+        "message_recipient_prompt": "🎁 Напишите сообщение тому, кому дарите подарок (до 2000 символов). Ваше имя не будет показано.",
         "too_long": "Сообщение слишком длинное. Отправьте более короткий текст.",
         "wish_saved": "✅ Пожелание сохранено.",
-        "message_sent": "✅ Сообщение отправлено анонимно.",
-        "message_error": "Не удалось отправить сообщение. Возможно, получатель ещё не открыл бота.",
+        "message_sent": "✅ Сообщение отправлено Санте. Он видит, кто вы.",
+        "message_recipient_sent": "✅ Сообщение отправлено получателю анонимно.",
+        "message_error": "Не удалось отправить сообщение. Попробуйте позже.",
+        "choose_room_chat": "Выберите комнату, в которой хотите написать Санте, и повторите сообщение.",
         "wish_notice": "📝 Получатель обновил пожелание:\n\n{wish}",
-        "message_notice": "💬 Анонимное сообщение от получателя подарка:\n\n{message}",
+        "message_notice": "💬 <b>Сообщение от получателя</b>\n🎄 Комната: {title}\n👤 {person}\n\n{message}",
+        "message_recipient_notice": "🎅 <b>Сообщение от вашего Тайного Санты</b>\n🎄 Комната: {title}\n\n{message}",
         "invite_button": "🔗 Пригласить",
         "create_button": "➕ Создать комнату",
         "games_button": "🎁 Мои игры",
@@ -148,6 +152,8 @@ COPY = {
         "kb_nick": "Мой ник 🎭",
         "kb_ready": "Готово ✅",
         "kb_result": "Кому дарю 🎅",
+        "kb_message_santa": "Написать Санте 💬",
+        "kb_message_recipient": "Написать получателю 🎁",
         "kb_invite": "Ссылка на комнату 🔗",
         "kb_language": "Поменять язык 🌐",
         "kb_hint": "Выберите действие на клавиатуре ниже.",
@@ -164,9 +170,10 @@ COPY = {
         "wish_button": "📝 Пожелание",
         "result_button": "🎁 Мой результат",
         "message_button": "💬 Написать Санте",
+        "message_recipient_button": "🎁 Написать получателю",
         "cancel_button": "Отмена",
         "help_button": "❔ Как это работает",
-        "help": "🎄 <b>Как играть</b>\n\n1. Создайте комнату в боте и отправьте ссылку друзьям.\n2. Каждый открывает ссылку, нажимает Start, указывает пожелание и нажимает «Готово».\n3. Список участников и их готовность видны всем в комнате.\n4. Создатель проводит жеребьёвку, когда готовы хотя бы двое.\n\nБота не нужно добавлять в групповой чат.",
+        "help": "🎄 <b>Как играть</b>\n\n1. Создайте комнату в боте и отправьте ссылку друзьям.\n2. Каждый открывает ссылку, нажимает Start, указывает пожелание и нажимает «Готово».\n3. Список участников и их готовность видны всем в комнате.\n4. Создатель проводит жеребьёвку, когда готовы хотя бы двое.\n5. После жеребьёвки получатель может написать Санте — тот видит его имя. Санта отвечает без раскрытия себя.\n\nБота не нужно добавлять в групповой чат.",
     },
     "en": {
         "home": "🎄 <b>Secret Santa</b>\n\nCreate a room here or open an organizer's link. The bot does not need to join your group chat.",
@@ -222,13 +229,17 @@ COPY = {
         "settings_saved": "✅ Settings saved.",
         "draw_notice": "🎲 The draw in “{title}” is complete. Tap the button to see your recipient.",
         "draw_error": "Could not run the draw. Check the number of ready participants.",
-        "message_prompt": "💬 Send a message to your Santa. It will go anonymously to this game only (up to 2000 characters).",
+        "message_prompt": "💬 Send a message to your Secret Santa (up to 2000 characters). They will see your Telegram identity and can reply anonymously.",
+        "message_recipient_prompt": "🎁 Send a message to your gift recipient (up to 2000 characters). Your identity will not be shown.",
         "too_long": "That is too long. Send a shorter message.",
         "wish_saved": "✅ Wish saved.",
-        "message_sent": "✅ Anonymous message sent.",
-        "message_error": "Could not send. The recipient may not have started the bot yet.",
+        "message_sent": "✅ Message sent to Santa. They can see who you are.",
+        "message_recipient_sent": "✅ Message sent anonymously to your recipient.",
+        "message_error": "Could not send the message. Please try again later.",
+        "choose_room_chat": "Choose the room where you want to message Santa, then send your message again.",
         "wish_notice": "📝 Your recipient updated their wish:\n\n{wish}",
-        "message_notice": "💬 Anonymous message from your recipient:\n\n{message}",
+        "message_notice": "💬 <b>Message from your recipient</b>\n🎄 Room: {title}\n👤 {person}\n\n{message}",
+        "message_recipient_notice": "🎅 <b>Message from your Secret Santa</b>\n🎄 Room: {title}\n\n{message}",
         "invite_button": "🔗 Invite",
         "create_button": "➕ Create room",
         "games_button": "🎁 My games",
@@ -247,6 +258,8 @@ COPY = {
         "kb_nick": "My nickname 🎭",
         "kb_ready": "Done ✅",
         "kb_result": "My recipient 🎅",
+        "kb_message_santa": "Message Santa 💬",
+        "kb_message_recipient": "Message recipient 🎁",
         "kb_invite": "Room link 🔗",
         "kb_language": "Change language 🌐",
         "kb_hint": "Choose an action from the keyboard below.",
@@ -263,9 +276,10 @@ COPY = {
         "wish_button": "📝 Wish",
         "result_button": "🎁 My match",
         "message_button": "💬 Message Santa",
+        "message_recipient_button": "🎁 Message recipient",
         "cancel_button": "Cancel",
         "help_button": "❔ How it works",
-        "help": "🎄 <b>How to play</b>\n\n1. Create a room in the bot and share its link.\n2. Each person opens it, presses Start, adds an optional wish, and taps Done.\n3. Everyone can see who is in the room and who is ready.\n4. The creator runs the draw once at least two people are ready.\n\nThe bot does not need to join a group chat.",
+        "help": "🎄 <b>How to play</b>\n\n1. Create a room in the bot and share its link.\n2. Each person opens it, presses Start, adds an optional wish, and taps Done.\n3. Everyone can see who is in the room and who is ready.\n4. The creator runs the draw once at least two people are ready.\n5. After the draw, recipients can message their Santa, who sees their identity. Santa replies without revealing theirs.\n\nThe bot does not need to join a group chat.",
     },
 }
 
@@ -304,6 +318,8 @@ async def sync_keyboard(update, context, group_id=None):
             row.append(t(lang, "kb_invite"))
         if row:
             rows.append(row)
+        if game[4] and game[6]:
+            rows.append([t(lang, "kb_message_santa"), t(lang, "kb_message_recipient")])
         rows.extend([[t(lang, "kb_games"), t(lang, "kb_join")],
                      [t(lang, "kb_create")],
                      [t(lang, "kb_language")]])
@@ -399,7 +415,8 @@ async def game_card(update, context, group_id, note=None):
                      button(lang, "ready_button", f"ui:ready:{group_id}")])
     if ready and assigned:
         rows.append([button(lang, "result_button", f"ui:result:{group_id}")])
-        rows.append([button(lang, "message_button", f"ui:message:{group_id}")])
+        rows.append([button(lang, "message_button", f"ui:message:{group_id}"),
+                     button(lang, "message_recipient_button", f"ui:message_recipient:{group_id}")])
     meta = db.get_room_meta(group_id)
     if meta and meta[1] and meta[2] == update.effective_user.id:
         rows.append([button(lang, "invite_button", f"ui:room_invite:{group_id}")])
@@ -432,7 +449,8 @@ async def result_card(update, context, group_id):
              username=html.escape(real_identity),
              date=html.escape(date) if date else missing, price=f"{price:g}" if price else missing,
              wish=html.escape(wish) if wish else missing)
-    await render(update, text, [[button(lang, "back_button", f"ui:game:{group_id}")]])
+    await render(update, text, [[button(lang, "message_recipient_button", f"ui:message_recipient:{group_id}")],
+                                [button(lang, "back_button", f"ui:game:{group_id}")]])
 
 
 def parse_invite_token(value):
@@ -463,6 +481,56 @@ def person_label(lang, person):
              status=("✅ " + t(lang, "ready_label")) if ready else ("⏳ " + t(lang, "pending_label")),
              nick=html.escape(nickname or first_name or real),
              telegram=html.escape(real))
+
+
+def chat_sender_label(person):
+    user_id, username, first_name, nickname, _ = person
+    real = "@" + username if username else f"{first_name or user_id} · ID {user_id}"
+    display = nickname or first_name or real
+    return f"<b>{html.escape(display)}</b> · Telegram: {html.escape(real)}"
+
+
+async def relay_chat_message(update, context, group_id, direction, message):
+    """Relay within one assigned room, revealing only the recipient to Santa."""
+    game = member_game(update.effective_user.id, group_id)
+    if not game or not game[4] or not game[6]:
+        return "assignment_wait"
+    if not message or len(message) > 2000:
+        return "too_long"
+    lang = game[3]
+    title = html.escape(await game_title(context, group_id))
+    if direction == "message":
+        santa = db.get_secret_santa_for_user(group_id, update.effective_user.id)
+        if not santa:
+            return "message_error"
+        person = next((p for p in db.get_room_participants(group_id)
+                       if p[0] == update.effective_user.id), None)
+        if not person:
+            return "message_error"
+        target_id = santa[0]
+        text = t(lang, "message_notice", title=title, person=chat_sender_label(person),
+                 message=html.escape(message))
+        reply_key, reply_action = "message_recipient_button", "message_recipient"
+        success_key = "message_sent"
+    elif direction == "message_recipient":
+        assignment = db.get_assignment(group_id, update.effective_user.id)
+        if not assignment:
+            return "message_error"
+        target_id = assignment[0]
+        text = t(lang, "message_recipient_notice", title=title, message=html.escape(message))
+        reply_key, reply_action = "message_button", "message"
+        success_key = "message_recipient_sent"
+    else:
+        return "message_error"
+    try:
+        await context.bot.send_message(
+            target_id, text, parse_mode=ParseMode.HTML,
+            reply_markup=markup([[button(lang, reply_key, f"ui:{reply_action}:{group_id}")]]),
+        )
+    except Exception as exc:
+        logger.warning("Could not relay chat message in room %s: %s", group_id, exc)
+        return "message_error"
+    return success_key
 
 
 async def room_roster(update, context, group_id):
@@ -634,7 +702,8 @@ async def handle_keyboard_text(update, context):
     lang = private_lang(context)
     value = update.effective_message.text.strip()
     action = next((key for key in ("kb_create", "kb_join", "kb_games", "kb_roster", "kb_wish",
-                                   "kb_nick", "kb_ready", "kb_result", "kb_invite", "kb_language")
+                                   "kb_nick", "kb_ready", "kb_result", "kb_invite", "kb_language",
+                                   "kb_message_santa", "kb_message_recipient")
                    if value == t(lang, key)), None)
     if not action:
         return False
@@ -664,6 +733,9 @@ async def handle_keyboard_text(update, context):
         await result_card(update, context, group_id)
     elif action == "kb_invite":
         await room_invite_panel(update, context, group_id)
+    elif action in ("kb_message_santa", "kb_message_recipient"):
+        direction = "message" if action == "kb_message_santa" else "message_recipient"
+        await private_ui_callback(update, context, f"ui:{direction}:{group_id}")
     else:
         await private_ui_callback(update, context, f"ui:{'wish' if action == 'kb_wish' else 'nick'}:{group_id}")
     return True
@@ -729,8 +801,8 @@ async def private_ui_callback(update, context, data):
         await game_card(update, context, group_id, note)
         if status == "ready":
             await notify_ready(context, group_id, update.effective_user.id, game[3])
-    elif action in ("wish", "nick", "message", "date", "price"):
-        if action == "message" and (not game[4] or not game[6]):
+    elif action in ("wish", "nick", "message", "message_recipient", "date", "price"):
+        if action in ("message", "message_recipient") and (not game[4] or not game[6]):
             await game_card(update, context, group_id, t(lang, "assignment_wait"))
             return
         if action in ("date", "price"):
@@ -913,21 +985,12 @@ async def private_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 except Exception:
                     pass
         note = t(lang, "wish_saved") + "\n" + wish_compliment(context, lang)
-    elif action == "message":
-        if not game[4] or not game[6]:
-            await game_card(update, context, group_id, t(lang, "assignment_wait"))
+    elif action in ("message", "message_recipient"):
+        result = await relay_chat_message(update, context, group_id, action, value)
+        if result not in ("message_sent", "message_recipient_sent"):
+            await update.effective_message.reply_text(t(lang, result))
             return
-        santa = db.get_secret_santa_for_user(group_id, update.effective_user.id)
-        if not santa:
-            await update.effective_message.reply_text(t(lang, "message_error"))
-            return
-        try:
-            await context.bot.send_message(santa[0], t(game[3], "message_notice", message=html.escape(value)),
-                                           parse_mode=ParseMode.HTML)
-        except Exception:
-            await update.effective_message.reply_text(t(lang, "message_error"))
-            return
-        note = t(lang, "message_sent")
+        note = t(lang, result)
     else:
         context.user_data.pop("pending_input", None)
         return

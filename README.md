@@ -204,7 +204,7 @@ The old group `/join` command provides a button to open the bot privately.
 1. The room creator taps **Жеребьёвка** after at least two people have pressed **Готово**
 2. Confirm the draw
 3. Ready participants receive a private DM with a button to see their assignment
-4. Participants can revisit the result and send an anonymous message using buttons in that game card
+4. Participants can revisit the result and exchange messages through the bot
 
 The bot still supports the old group flow and commands. In the button menu, wishes and anonymous messages are scoped to the selected room.
 
@@ -228,24 +228,16 @@ The bot still supports the old group flow and commands. In the button menu, wish
 - `/menu` - Open the private game menu
 - `/cancel` - Cancel a wish or message prompt
 - `/myassignment` - View your assignment (received after admin assigns)
-- `/chat <message>` - Send anonymous message to your Secret Santa
+- `/chat <message>` - Message your Secret Santa in the selected room
 
 ## Anonymous Messaging
 
-After Secret Santas are assigned, participants can communicate anonymously with their Secret Santa:
+After the draw, each room card has **Написать Санте 💬** and **Написать получателю 🎁** buttons. Messages are relayed through the bot and include the room name. The incoming message has a button to reply.
 
-1. **To send a message:** Open a private chat with the bot and use `/chat <your message>`
-   - Example: `/chat Do you have any preferences for the gift?`
-
-2. **Your Secret Santa receives:** An anonymous message saying it's from their Secret Santa recipient
-
-3. **Privacy:** The sender's identity is not included in the relayed message
-
-4. **Multiple groups:** If you're in multiple Secret Santa groups, messages will be sent to all your Secret Santas
-
-**Example conversation:**
-- You send: `/chat I love mystery novels!`
-- Your Secret Santa receives: "📨 Anonymous message from your Secret Santa recipient: I love mystery novels!"
+- When a recipient writes to their Santa, the Santa sees the recipient's nickname and Telegram identity.
+- When a Santa writes to their recipient, the recipient sees only that the message came from their Secret Santa. The bot does not reveal the Santa's identity.
+- Messages are sent only within the selected room. `/chat <message>` also writes to that room's Santa; if you have several assigned rooms, select one first.
+- This relays text messages; the bot does not store a chat history.
 
 ## Language Support
 
@@ -270,7 +262,7 @@ Only admins can change the language. All messages, including assignments and not
    - Who they are Secret Santa for
    - Event date (if set)
    - Maximum gift price (if set)
-4. Participants can send anonymous messages to their Secret Santa using `/chat`
+4. Participants can exchange messages through the bot using the room buttons
 5. Only the bot knows all the assignments - they remain secret!
 
 ---

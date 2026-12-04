@@ -7,7 +7,9 @@ from telegram.ext import ContextTypes
 from telegram.constants import ParseMode
 
 from bot.utils import get_lang, db
-from bot.handlers.menu_handlers import private_home, room_roster, invite_url, member_game, game_card, wish_compliment
+from bot.handlers.menu_handlers import (private_home, room_roster, invite_url, member_game,
+                                        game_card, wish_compliment, games_menu, private_ui_callback,
+                                        relay_chat_message, private_lang, t)
 from bot.translations import get_text
 
 logger = logging.getLogger(__name__)
@@ -293,112 +295,26 @@ async def wish(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
 
 
 async def chat_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    """Send anonymous message to Secret Santa."""
-    user = update.effective_user
-    chat = update.effective_chat
-
-    if chat.type != "private":
-        # In group, use group's language
-        lang = get_lang(chat.id)
-        await update.message.reply_text(get_text(lang, "chat_group_only"))
+    """Message the Secret Santa for the selected room only."""
+    if update.effective_chat.type != "private":
+        lang = get_lang(update.effective_chat.id)
+        await update.effective_message.reply_text(get_text(lang, "chat_group_only"))
         return
 
-    # Get all groups where user has assignments
-    user_groups = db.get_user_groups(user.id)
-
+    user_groups = db.get_user_groups(update.effective_user.id)
     if not user_groups:
-        # Default to Russian for private chat if no groups found
-        await update.message.reply_text(get_text("ru", "chat_no_groups"))
-        logger.info(f"User {user.id} (@{user.username}) attempted to send anonymous message but has no assigned groups")
+        await update.effective_message.reply_text(t(private_lang(context), "assignment_wait"))
         return
+    active_room = context.user_data.get("active_room")
+    if active_room not in {group_id for group_id, _ in user_groups}:
+        if len(user_groups) != 1:
+            await games_menu(update, context)
+            await update.effective_message.reply_text(t(private_lang(context), "choose_room_chat"))
+            return
+        active_room = user_groups[0][0]
 
-    # Check if message provided
     if not context.args:
-        # Use language from first group
-        lang = user_groups[0][1] if user_groups else "ru"
-        await update.message.reply_text(get_text(lang, "chat_usage"))
+        await private_ui_callback(update, context, f"ui:message:{active_room}")
         return
-
-    message_text = " ".join(context.args)
-    message_preview = message_text[:50] + "..." if len(message_text) > 50 else message_text
-
-    # If user is in multiple groups, let them select (for now, send to first group)
-    # TODO: Add proper group selection with inline keyboard
-    if len(user_groups) > 1:
-        # For now, send to all groups
-        sent_count = 0
-        logger.info(
-            f"Anonymous message from user {user.id} (@{user.username}) "
-            f"to {len(user_groups)} groups, message length: {len(message_text)}"
-        )
-
-        for group_id, group_lang in user_groups:
-            # Find who is giving to this user (their Secret Santa)
-            secret_santa = db.get_secret_santa_for_user(group_id, user.id)
-            if secret_santa:
-                santa_user_id, santa_username, santa_first_name = secret_santa
-                try:
-                    # Send message to Secret Santa
-                    full_message = get_text(group_lang, "chat_received_header") + escape_markdown(message_text)
-                    await context.bot.send_message(chat_id=santa_user_id, text=full_message, parse_mode=ParseMode.MARKDOWN)
-                    sent_count += 1
-
-                    logger.info(
-                        f"✅ Anonymous message delivered | "
-                        f"Group: {group_id} | "
-                        f"From: {user.id} (@{user.username or 'N/A'}) | "
-                        f"To Santa: {santa_user_id} (@{santa_username or 'N/A'}) | "
-                        f"Preview: '{message_preview}'"
-                    )
-                except Exception as e:
-                    logger.error(
-                        f"❌ Failed to send anonymous message | "
-                        f"Group: {group_id} | "
-                        f"From: {user.id} (@{user.username or 'N/A'}) | "
-                        f"To Santa: {santa_user_id} (@{santa_username or 'N/A'}) | "
-                        f"Error: {e}"
-                    )
-
-        if sent_count > 0:
-            lang = user_groups[0][1]
-            await update.message.reply_text(get_text(lang, "chat_message_sent"))
-            logger.info(f"User {user.id} successfully sent anonymous messages to {sent_count}/{len(user_groups)} groups")
-        else:
-            await update.message.reply_text(get_text("ru", "chat_error"))
-            logger.warning(f"User {user.id} failed to send anonymous messages to any groups")
-    else:
-        # Single group - send to that group's Secret Santa
-        group_id, group_lang = user_groups[0]
-
-        # Find who is giving to this user (their Secret Santa)
-        secret_santa = db.get_secret_santa_for_user(group_id, user.id)
-        if secret_santa:
-            santa_user_id, santa_username, santa_first_name = secret_santa
-            try:
-                # Send message to Secret Santa
-                full_message = get_text(group_lang, "chat_received_header") + escape_markdown(message_text)
-                await context.bot.send_message(chat_id=santa_user_id, text=full_message, parse_mode=ParseMode.MARKDOWN)
-                await update.message.reply_text(get_text(group_lang, "chat_message_sent"))
-
-                logger.info(
-                    f"✅ Anonymous message delivered | "
-                    f"Group: {group_id} | "
-                    f"From: {user.id} (@{user.username or 'N/A'}, {user.first_name}) | "
-                    f"To Santa: {santa_user_id} (@{santa_username or 'N/A'}, {santa_first_name}) | "
-                    f"Length: {len(message_text)} chars | "
-                    f"Preview: '{message_preview}'"
-                )
-            except Exception as e:
-                logger.error(
-                    f"❌ Failed to send anonymous message | "
-                    f"Group: {group_id} | "
-                    f"From: {user.id} (@{user.username or 'N/A'}) | "
-                    f"To Santa: {santa_user_id} (@{santa_username or 'N/A'}) | "
-                    f"Error: {e}"
-                )
-                await update.message.reply_text(get_text(group_lang, "chat_error"))
-        else:
-            logger.warning(
-                f"No Secret Santa found for user {user.id} (@{user.username}) in group {group_id}"
-            )
-            await update.message.reply_text(get_text(group_lang, "chat_error"))
+    result = await relay_chat_message(update, context, active_room, "message", " ".join(context.args))
+    await update.effective_message.reply_text(t(private_lang(context), result))
