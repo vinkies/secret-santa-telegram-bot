@@ -14,7 +14,8 @@ from bot.handlers.single_game_handlers import (
     start, help_command, menu_command, invite_command, cancel_command,
     setup, set_date, set_price, assign, lang_command, join,
     participants, info, my_assignment, chat_command, wish,
-    ui_callback, private_text, reminder_loop, deadline_command, exclude_command,
+    ui_callback, private_text, reminder_loop, chat_delivery_loop,
+    deadline_command, exclude_command,
 )
 
 # Enable logging
@@ -31,14 +32,18 @@ logging.getLogger("httpcore").setLevel(logging.WARNING)
 
 async def start_reminders(application):
     application.bot_data["reminder_task"] = asyncio.create_task(reminder_loop(application))
+    application.bot_data["chat_delivery_task"] = asyncio.create_task(chat_delivery_loop(application))
 
 
 async def stop_reminders(application):
-    task = application.bot_data.pop("reminder_task", None)
-    if task:
-        task.cancel()
-        with suppress(asyncio.CancelledError):
-            await task
+    tasks = [application.bot_data.pop(key, None) for key in ("reminder_task", "chat_delivery_task")]
+    for task in tasks:
+        if task:
+            task.cancel()
+    for task in tasks:
+        if task:
+            with suppress(asyncio.CancelledError):
+                await task
 
 
 async def error_handler(update: object, context: ContextTypes.DEFAULT_TYPE) -> None:

@@ -1,6 +1,6 @@
 import os
 import psycopg
-from psycopg.rows import tuple_row
+from psycopg.rows import tuple_row, dict_row
 from psycopg_pool import ConnectionPool
 from typing import Optional, List, Tuple
 import logging
@@ -69,6 +69,7 @@ class Database:
                 cursor.execute("ALTER TABLE groups ADD COLUMN IF NOT EXISTS is_private_room BOOLEAN NOT NULL DEFAULT FALSE")
                 cursor.execute("ALTER TABLE groups ADD COLUMN IF NOT EXISTS readiness_deadline TIMESTAMPTZ")
                 cursor.execute("ALTER TABLE groups ADD COLUMN IF NOT EXISTS reminder_stage SMALLINT NOT NULL DEFAULT 0")
+                cursor.execute("ALTER TABLE groups ADD COLUMN IF NOT EXISTS draw_generation BIGINT NOT NULL DEFAULT 0")
                 cursor.execute("CREATE SEQUENCE IF NOT EXISTS secret_santa_room_id_seq START WITH 1000000000000")
                 cursor.execute("CREATE UNIQUE INDEX IF NOT EXISTS groups_invite_token_idx ON groups (invite_token)")
 
@@ -128,6 +129,31 @@ class Database:
                         PRIMARY KEY (group_id, user_a, user_b),
                         CHECK (user_a < user_b)
                     )
+                """)
+                cursor.execute("""
+                    CREATE TABLE IF NOT EXISTS chat_messages (
+                        id BIGSERIAL PRIMARY KEY,
+                        group_id BIGINT NOT NULL REFERENCES groups(group_id) ON DELETE CASCADE,
+                        sender_id BIGINT NOT NULL,
+                        recipient_id BIGINT NOT NULL,
+                        kind TEXT NOT NULL CHECK (kind IN ('text', 'reaction')),
+                        body TEXT NOT NULL,
+                        language TEXT NOT NULL DEFAULT 'ru',
+                        draw_generation BIGINT NOT NULL,
+                        status TEXT NOT NULL DEFAULT 'sending'
+                            CHECK (status IN ('pending', 'sending', 'sent', 'failed')),
+                        attempts INTEGER NOT NULL DEFAULT 0,
+                        next_attempt_at TIMESTAMPTZ NOT NULL DEFAULT (CURRENT_TIMESTAMP + INTERVAL '60 seconds'),
+                        telegram_message_id BIGINT,
+                        last_error TEXT,
+                        created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                        sent_at TIMESTAMPTZ
+                    )
+                """)
+                cursor.execute("""
+                    CREATE INDEX IF NOT EXISTS chat_messages_delivery_idx
+                    ON chat_messages (next_attempt_at, id)
+                    WHERE status IN ('pending', 'sending')
                 """)
 
                 conn.commit()
@@ -650,7 +676,7 @@ class Database:
 
                     # Mark group as assigned
                     cursor.execute(
-                        "UPDATE groups SET is_assigned = TRUE WHERE group_id = %s",
+                        "UPDATE groups SET is_assigned = TRUE, draw_generation = draw_generation + 1 WHERE group_id = %s",
                         (group_id,)
                     )
 
@@ -683,6 +709,131 @@ class Database:
         except psycopg.Error as exc:
             logger.error("Could not reset single game draw: %s", exc)
             return False
+
+    def queue_chat_message(self, group_id: int, sender_id: int, recipient_id: int,
+                           kind: str, body: str, language: str):
+        """Store a chat event before delivery, within the current draw."""
+        if kind not in ("text", "reaction") or language not in ("ru", "en"):
+            return None
+        pair_giver = recipient_id if kind == "text" else sender_id
+        pair_recipient = sender_id if kind == "text" else recipient_id
+        try:
+            with self.get_connection() as conn:
+                with conn.cursor(row_factory=dict_row) as cursor:
+                    cursor.execute("""
+                        SELECT is_assigned, draw_generation FROM groups
+                        WHERE group_id = %s FOR UPDATE
+                    """, (group_id,))
+                    state = cursor.fetchone()
+                    if not state or not state["is_assigned"]:
+                        return None
+                    cursor.execute("""
+                        SELECT 1 FROM participants
+                        WHERE group_id = %s AND user_id = %s AND assigned_to = %s AND ready = TRUE
+                    """, (group_id, pair_giver, pair_recipient))
+                    if not cursor.fetchone():
+                        return None
+                    cursor.execute("""
+                        INSERT INTO chat_messages
+                            (group_id, sender_id, recipient_id, kind, body, language, draw_generation)
+                        VALUES (%s, %s, %s, %s, %s, %s, %s)
+                        RETURNING *
+                    """, (group_id, sender_id, recipient_id, kind, body, language,
+                          state["draw_generation"]))
+                    message = cursor.fetchone()
+                    conn.commit()
+                    return message
+        except psycopg.Error as exc:
+            logger.error("Could not save chat message: %s", exc)
+            return None
+
+    def chat_message_is_current(self, message) -> bool:
+        pair_giver = message["recipient_id"] if message["kind"] == "text" else message["sender_id"]
+        pair_recipient = message["sender_id"] if message["kind"] == "text" else message["recipient_id"]
+        try:
+            with self.get_connection() as conn:
+                with conn.cursor() as cursor:
+                    cursor.execute("""
+                        SELECT g.is_assigned, g.draw_generation,
+                               EXISTS (SELECT 1 FROM participants p
+                                       WHERE p.group_id = g.group_id AND p.user_id = %s
+                                         AND p.assigned_to = %s AND p.ready = TRUE)
+                        FROM groups g WHERE g.group_id = %s
+                    """, (pair_giver, pair_recipient, message["group_id"]))
+                    state = cursor.fetchone()
+                    return bool(state and state[0] and state[1] == message["draw_generation"] and state[2])
+        except psycopg.Error as exc:
+            logger.error("Could not validate chat assignment: %s", exc)
+            return None
+
+    def claim_due_chat_message(self):
+        """Claim one pending event; an expired sending lease is recoverable after a crash."""
+        try:
+            with self.get_connection() as conn:
+                with conn.cursor(row_factory=dict_row) as cursor:
+                    cursor.execute("""
+                        SELECT id FROM chat_messages
+                        WHERE status IN ('pending', 'sending') AND next_attempt_at <= CURRENT_TIMESTAMP
+                        ORDER BY next_attempt_at, id FOR UPDATE SKIP LOCKED LIMIT 1
+                    """)
+                    row = cursor.fetchone()
+                    if not row:
+                        return None
+                    cursor.execute("""
+                        UPDATE chat_messages SET status = 'sending',
+                            next_attempt_at = CURRENT_TIMESTAMP + INTERVAL '60 seconds'
+                        WHERE id = %s RETURNING *
+                    """, (row["id"],))
+                    message = cursor.fetchone()
+                    conn.commit()
+                    return message
+        except psycopg.Error as exc:
+            logger.error("Could not claim queued chat message: %s", exc)
+            return None
+
+    def mark_chat_message_sent(self, message_id: int, telegram_message_id: int) -> bool:
+        try:
+            with self.get_connection() as conn:
+                with conn.cursor() as cursor:
+                    cursor.execute("""
+                        UPDATE chat_messages SET status = 'sent', attempts = attempts + 1,
+                            telegram_message_id = %s, sent_at = CURRENT_TIMESTAMP,
+                            last_error = NULL
+                        WHERE id = %s AND status IN ('pending', 'sending')
+                    """, (telegram_message_id, message_id))
+                    changed = cursor.rowcount > 0
+                    conn.commit()
+                    return changed
+        except psycopg.Error as exc:
+            logger.error("Could not mark chat message sent: %s", exc)
+            return False
+
+    def defer_chat_message(self, message_id: int, error_name: str, delay_seconds: int) -> None:
+        try:
+            with self.get_connection() as conn:
+                with conn.cursor() as cursor:
+                    cursor.execute("""
+                        UPDATE chat_messages SET status = 'pending', attempts = attempts + 1,
+                            next_attempt_at = CURRENT_TIMESTAMP + (%s * INTERVAL '1 second'),
+                            last_error = %s
+                        WHERE id = %s AND status IN ('pending', 'sending')
+                    """, (delay_seconds, error_name, message_id))
+                    conn.commit()
+        except psycopg.Error as exc:
+            logger.error("Could not defer chat message: %s", exc)
+
+    def fail_chat_message(self, message_id: int, error_name: str) -> None:
+        try:
+            with self.get_connection() as conn:
+                with conn.cursor() as cursor:
+                    cursor.execute("""
+                        UPDATE chat_messages SET status = 'failed', attempts = attempts + 1,
+                            last_error = %s
+                        WHERE id = %s AND status IN ('pending', 'sending')
+                    """, (error_name, message_id))
+                    conn.commit()
+        except psycopg.Error as exc:
+            logger.error("Could not mark chat message failed: %s", exc)
 
     def get_assignment(self, group_id: int, user_id: int) -> Optional[Tuple]:
         """Get the Secret Santa assignment for a user"""
