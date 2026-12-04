@@ -78,7 +78,7 @@ COPY = {
         "kb_result": "Кому дарю 🎅", "kb_santa": "Написать Санте 💬",
         "kb_hint": "Кнопки игры — под полем ввода.",
         "nick_button": "🎭 Изменить ник", "date_button": "📅 Дата", "price_button": "💰 Бюджет",
-        "draw_button": "🎲 Жеребьёвка", "stop_button": "⏸ Остановить игру",
+        "draw_button": "🎲 Начать игру", "stop_button": "⏸ Остановить игру",
         "confirm_draw": "Да, провести", "confirm_stop": "Да, остановить",
         "cancel_button": "Отмена", "back_button": "‹ Назад", "result_button": "🎁 Мой результат",
         "reply_santa": "💬 Ответить Санте",
@@ -164,7 +164,7 @@ COPY = {
         "kb_result": "My recipient 🎅", "kb_santa": "Message Santa 💬",
         "kb_hint": "Game buttons are below the message field.",
         "nick_button": "🎭 Change nickname", "date_button": "📅 Date", "price_button": "💰 Budget",
-        "draw_button": "🎲 Draw", "stop_button": "⏸ Stop game",
+        "draw_button": "🎲 Start game", "stop_button": "⏸ Stop game",
         "confirm_draw": "Yes, draw", "confirm_stop": "Yes, stop",
         "cancel_button": "Cancel", "back_button": "‹ Back", "result_button": "🎁 My result",
         "reply_santa": "💬 Reply to Santa",
@@ -233,7 +233,7 @@ async def bot_link(context):
     return "https://t.me/" + (await context.bot.get_me()).username
 
 
-async def sync_keyboard(update, context, game):
+async def sync_keyboard(update, context, game, force=False):
     if game[4] and game[6]:
         rows = [[t(context, "kb_wish"), t(context, "kb_roster")],
                 [t(context, "kb_result")],
@@ -243,8 +243,12 @@ async def sync_keyboard(update, context, game):
     else:
         rows = [[t(context, "kb_wish"), t(context, "kb_ready")],
                 [t(context, "kb_roster")]]
-    signature = (lang(context), bool(game[4]), bool(game[6]))
-    if context.user_data.get("keyboard_signature") == signature:
+    admin = is_admin(update.effective_user.id)
+    if admin:
+        rows.append([t(context, "stop_button" if game[4] else "draw_button"),
+                     t(context, "manage_button")])
+    signature = (lang(context), bool(game[4]), bool(game[6]), admin)
+    if not force and context.user_data.get("keyboard_signature") == signature:
         return
     context.user_data["keyboard_signature"] = signature
     await update.effective_message.reply_text(
@@ -253,7 +257,7 @@ async def sync_keyboard(update, context, game):
     )
 
 
-async def card(update, context, note=None):
+async def card(update, context, note=None, force_keyboard=False):
     game = member(update.effective_user.id)
     if not game:
         await update.effective_message.reply_text(t(context, "not_member"))
@@ -274,11 +278,14 @@ async def card(update, context, note=None):
         text += t(context, "owner_link", link=html.escape(await bot_link(context)))
     if note:
         text = html.escape(note) + "\n\n" + text
-    rows = [[button(context, "nick_button", "nick")]]
+    rows = []
     if is_admin(update.effective_user.id):
+        rows.append([button(context, "stop_button" if assigned else "draw_button",
+                            "stop" if assigned else "draw")])
         rows.append([button(context, "manage_button", "manage")])
+    rows.append([button(context, "nick_button", "nick")])
     await render(update, text, rows)
-    await sync_keyboard(update, context, game)
+    await sync_keyboard(update, context, game, force=force_keyboard)
 
 
 async def admin_panel(update, context):
@@ -327,7 +334,7 @@ async def open_game(update, context):
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     context.user_data.pop("pending", None)
     if await open_game(update, context):
-        await card(update, context)
+        await card(update, context, force_keyboard=True)
 
 
 async def menu_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -846,6 +853,8 @@ async def private_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
     actions = {t(context, "kb_wish"): "wish", t(context, "kb_ready"): "ready",
                t(context, "kb_roster"): "roster", t(context, "kb_result"): "result",
                t(context, "kb_santa"): "message",
+               t(context, "draw_button"): "draw", t(context, "stop_button"): "stop",
+               t(context, "manage_button"): "manage", "🎲 Жеребьёвка": "draw",
                "Создать комнату 🛠️": "card", "Войти в комнату 🚪": "card",
                "Мои комнаты 🎁": "card", "Кто в комнате 👥": "roster",
                "Ссылка на комнату 🔗": "card", "Мой ник 🎭": "nick"}
@@ -860,6 +869,12 @@ async def private_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
             await roster(update, context)
         elif action == "result":
             await result(update, context)
+        elif action == "draw":
+            await draw(update, context)
+        elif action == "stop":
+            await stop(update, context)
+        elif action == "manage":
+            await admin_panel(update, context)
         else:
             await card(update, context)
         return
