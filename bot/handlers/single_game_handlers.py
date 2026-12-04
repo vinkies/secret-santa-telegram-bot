@@ -3,6 +3,7 @@
 import html
 import logging
 import asyncio
+from decimal import Decimal
 from datetime import datetime, timedelta, timezone
 
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, ReplyKeyboardMarkup, ReplyKeyboardRemove, ReplyParameters, Update
@@ -11,6 +12,7 @@ from telegram.error import NetworkError, RetryAfter
 from telegram.ext import ContextTypes
 
 from bot.compliments import wish_compliment
+from bot.oracle import BANK, money, oracle_balance, parse_stake
 from bot.utils import db
 
 logger = logging.getLogger(__name__)
@@ -111,6 +113,23 @@ COPY = {
         "remind_due": "⏰ Дедлайн готовности наступил. Вы всё ещё не готовы. Админ видит ваш статус; вступление пока открыто.",
         "admin_deadline_summary": "⏰ Дедлайн готовности наступил. Ещё не готовы ({count}):\n{people}",
         "prev_button": "‹ Назад", "next_button": "Далее ›",
+        "oracle_button": "🔮 Оракул", "oracle_closed": "Оракул откроется после жеребьёвки для готовых игроков.",
+        "oracle_title": "🔮 <b>Оракул</b>\n\nУгадайте, кто ваш Тайный Санта. У вас виртуальные $100: поставьте любую часть суммы на одного или нескольких игроков. Ставки видите только вы.\n\n💵 Поставлено: ${spent}\n💰 Осталось: ${free}\n\nВерная ставка умножается на {multiplier}. Неиспользованные деньги сохраняются. Менять ставки можно до открытия итогов админом.",
+        "oracle_candidate": "{name} · ${amount}",
+        "oracle_bet_prompt": "🔮 <b>Ставка на {name}</b>\n\nСейчас: ${current}. Доступно для этой ставки: ${maximum}.\nОтправьте сумму от 0 до {maximum} (не больше двух знаков после запятой). 0 удаляет ставку.",
+        "oracle_invalid": "Введите сумму от 0 до $100, не больше двух знаков после запятой.",
+        "oracle_budget": "Недостаточно виртуальных денег. Уменьшите другие ставки или эту сумму.",
+        "oracle_saved": "✅ Ставка сохранена.", "oracle_removed": "✅ Ставка удалена.",
+        "oracle_error": "Не удалось сохранить ставку. Попробуйте позже.",
+        "oracle_locked": "Ставки уже закрыты. Откройте Оракул, чтобы увидеть итог.",
+        "oracle_revealed_title": "🔮 <b>Итоги Оракула</b>\n\nВаш Санта: {santa}\nВерная ставка: ${correct} × {multiplier} = ${payout}\nВаш итоговый баланс: <b>${balance}</b>\n\nЭто только виртуальная игра.",
+        "oracle_reveal_button": "🔓 Открыть итоги Оракула",
+        "oracle_reveal_confirm": "Открыть всем игрокам личность их Санты и итоги ставок? После этого менять ставки нельзя.",
+        "oracle_reveal_done": "✅ Итоги Оракула открыты всем игрокам.",
+        "oracle_reveal_notice": "🔮 Итоги Оракула открыты! Узнайте, кто был вашим Сантой и сколько принесли ваши ставки.",
+        "oracle_reveal_already": "Итоги Оракула уже открыты.",
+        "oracle_reveal_closed": "Сначала проведите жеребьёвку.",
+        "oracle_reveal_error": "Не удалось открыть итоги. Попробуйте позже.",
     },
     "en": {
         "pending": "🎄 <b>Secret Santa</b>\n\nYou're in! Want to add a gift wish? It's optional. Tap Done when you're ready.\n\n👥 Ready: {ready}/{total}\n📝 Wish: {wish}\n🎭 Nickname: {nickname}",
@@ -205,6 +224,23 @@ COPY = {
         "remind_due": "⏰ The ready deadline has passed and you're still not ready. The admin can see your status; registration is still open.",
         "admin_deadline_summary": "⏰ Ready deadline reached. Still waiting for {count}:\n{people}",
         "prev_button": "‹ Previous", "next_button": "Next ›",
+        "oracle_button": "🔮 Oracle", "oracle_closed": "Oracle opens for ready players after the draw.",
+        "oracle_title": "🔮 <b>Oracle</b>\n\nGuess who your Secret Santa is. You have virtual $100 to split among one or more players. Only you can see your bets.\n\n💵 Staked: ${spent}\n💰 Available: ${free}\n\nA correct bet pays {multiplier}×. Unspent money stays in your balance. You can change bets until the admin reveals the results.",
+        "oracle_candidate": "{name} · ${amount}",
+        "oracle_bet_prompt": "🔮 <b>Bet on {name}</b>\n\nCurrent: ${current}. Available for this bet: ${maximum}.\nSend an amount from 0 to {maximum} (at most two decimal places). Send 0 to remove the bet.",
+        "oracle_invalid": "Enter an amount from $0 to $100, with at most two decimal places.",
+        "oracle_budget": "Not enough virtual money. Reduce another bet or this amount.",
+        "oracle_saved": "✅ Bet saved.", "oracle_removed": "✅ Bet removed.",
+        "oracle_error": "Could not save your bet. Please try again.",
+        "oracle_locked": "Bets are closed. Open Oracle to see the result.",
+        "oracle_revealed_title": "🔮 <b>Oracle results</b>\n\nYour Santa: {santa}\nCorrect bet: ${correct} × {multiplier} = ${payout}\nFinal balance: <b>${balance}</b>\n\nThis game uses virtual money only.",
+        "oracle_reveal_button": "🔓 Reveal Oracle results",
+        "oracle_reveal_confirm": "Reveal each player's Santa and bet result? Bets cannot be changed after this.",
+        "oracle_reveal_done": "✅ Oracle results revealed to all players.",
+        "oracle_reveal_notice": "🔮 Oracle results are open! Find out who your Santa was and how your bets performed.",
+        "oracle_reveal_already": "Oracle results are already open.",
+        "oracle_reveal_closed": "Run the draw first.",
+        "oracle_reveal_error": "Could not reveal results. Please try again.",
     },
 }
 
@@ -253,7 +289,7 @@ async def bot_link(context):
 async def sync_keyboard(update, context, game, force=False):
     if game[4] and game[6]:
         rows = [[t(context, "kb_wish"), t(context, "kb_roster")],
-                [t(context, "kb_result")],
+                [t(context, "kb_result"), t(context, "oracle_button")],
                 [t(context, "kb_santa")]]
     elif game[6] or game[4]:
         rows = [[t(context, "kb_wish"), t(context, "kb_roster")]]
@@ -300,6 +336,8 @@ async def card(update, context, note=None, force_keyboard=False):
         rows.append([button(context, "stop_button" if assigned else "draw_button",
                             "stop" if assigned else "draw")])
         rows.append([button(context, "manage_button", "manage")])
+    if assigned and ready:
+        rows.append([button(context, "oracle_button", "oracle")])
     rows.append([button(context, "nick_button", "nick")])
     await render(update, text, rows)
     await sync_keyboard(update, context, game, force=force_keyboard)
@@ -330,6 +368,10 @@ async def admin_panel(update, context):
             [button(context, "stop_button" if group[5] else "draw_button",
                     "stop" if group[5] else "draw")],
             [button(context, "back_button", "card")]]
+    if group[5]:
+        oracle_state = db.get_oracle_state(game_id(), update.effective_user.id)
+        if oracle_state and not oracle_state["oracle_revealed"]:
+            rows.insert(-1, [button(context, "oracle_reveal_button", "oracle_reveal")])
     await render(update, text, rows)
 
 
@@ -532,6 +574,133 @@ async def result(update, context):
     await render(update, text, [reaction_buttons, [button(context, "back_button", "card")]])
 
 
+def oracle_players(user_id):
+    return [person for person in db.get_room_participants(game_id()) if person[4] and person[0] != user_id]
+
+
+async def oracle_panel(update, context, note=None, page=0):
+    user_id = update.effective_user.id
+    state = db.get_oracle_state(game_id(), user_id)
+    if not state or not state["is_assigned"] or not state["ready"]:
+        await card(update, context, t(context, "oracle_closed"))
+        return
+    bets = db.get_oracle_bets(game_id(), state["draw_generation"], user_id)
+    if bets is None:
+        await card(update, context, t(context, "oracle_error"))
+        return
+    people = oracle_players(user_id)
+    if state["oracle_revealed"]:
+        santa = next((person for person in people if person[0] == state["actual_santa_id"]), None)
+        if santa is None:
+            await card(update, context, t(context, "oracle_error"))
+            return
+        display, real = person_identity(santa)
+        balance, correct, payout = oracle_balance(bets, santa[0], len(people))
+        text = t(context, "oracle_revealed_title", santa=f"{display} · Telegram: {real}",
+                 correct=money(correct), multiplier=len(people), payout=money(payout), balance=money(balance))
+        if note:
+            text = html.escape(note) + "\n\n" + text
+        await render(update, text, [[button(context, "back_button", "card")]])
+        return
+    spent = sum(bets.values(), Decimal("0"))
+    text = t(context, "oracle_title", spent=money(spent), free=money(BANK - spent), multiplier=len(people))
+    if note:
+        text = html.escape(note) + "\n\n" + text
+    page = max(0, min(page, (len(people) - 1) // 8))
+    rows = []
+    for person in people[page * 8:(page + 1) * 8]:
+        label = f"{player_button_name(person)} · ${money(bets.get(person[0], 0))}"
+        rows.append([InlineKeyboardButton(label[:60], callback_data=f"ui:oracle_bet:{state['draw_generation']}:{person[0]}")])
+    nav = []
+    if page:
+        nav.append(InlineKeyboardButton(t(context, "prev_button"), callback_data=f"ui:oracle:{page - 1}"))
+    if (page + 1) * 8 < len(people):
+        nav.append(InlineKeyboardButton(t(context, "next_button"), callback_data=f"ui:oracle:{page + 1}"))
+    if nav:
+        rows.append(nav)
+    rows.append([button(context, "back_button", "card")])
+    await render(update, text, rows)
+
+
+async def oracle_bet_prompt(update, context, generation, candidate_id):
+    user_id = update.effective_user.id
+    state = db.get_oracle_state(game_id(), user_id)
+    if not state or not state["is_assigned"] or not state["ready"]:
+        await card(update, context, t(context, "oracle_closed"))
+        return
+    if state["draw_generation"] != generation:
+        await oracle_panel(update, context, t(context, "oracle_locked"))
+        return
+    if state["oracle_revealed"]:
+        await oracle_panel(update, context, t(context, "oracle_locked"))
+        return
+    person = next((p for p in oracle_players(user_id) if p[0] == candidate_id), None)
+    bets = db.get_oracle_bets(game_id(), state["draw_generation"], user_id)
+    if person is None or bets is None:
+        await oracle_panel(update, context, t(context, "oracle_error"))
+        return
+    current = bets.get(candidate_id, Decimal("0"))
+    maximum = BANK - sum(bets.values(), Decimal("0")) + current
+    display, real = person_identity(person)
+    context.user_data["pending"] = f"oracle:{generation}:{candidate_id}"
+    await render(update, t(context, "oracle_bet_prompt", name=f"{display} · Telegram: {real}",
+                           current=money(current), maximum=money(maximum)),
+                 [[button(context, "cancel_button", "oracle")]])
+
+
+async def oracle_bet_input(update, context, pending, value):
+    try:
+        _, generation_text, candidate_text = pending.split(":")
+        generation, candidate_id = int(generation_text), int(candidate_text)
+    except (ValueError, IndexError):
+        context.user_data.pop("pending", None)
+        await oracle_panel(update, context)
+        return
+    amount = parse_stake(value)
+    if amount is None:
+        await update.effective_message.reply_text(t(context, "oracle_invalid"))
+        return
+    state = db.get_oracle_state(game_id(), update.effective_user.id)
+    if not state or state["draw_generation"] != generation or not state["is_assigned"] or state["oracle_revealed"]:
+        context.user_data.pop("pending", None)
+        await oracle_panel(update, context, t(context, "oracle_locked"))
+        return
+    status = db.set_oracle_bet(game_id(), update.effective_user.id, candidate_id, amount, generation)
+    if status in ("saved", "removed"):
+        context.user_data.pop("pending", None)
+        await oracle_panel(update, context, t(context, "oracle_" + status))
+    elif status == "closed":
+        context.user_data.pop("pending", None)
+        await oracle_panel(update, context, t(context, "oracle_locked"))
+    else:
+        await update.effective_message.reply_text(t(context, "oracle_budget" if status == "budget" else "oracle_error"))
+
+
+async def reveal_oracle(update, context, confirm=False):
+    if not is_admin(update.effective_user.id):
+        await card(update, context, t(context, "admin_only"))
+        return
+    state = db.get_oracle_state(game_id(), update.effective_user.id)
+    if not state or not state["is_assigned"]:
+        await card(update, context, t(context, "oracle_reveal_closed"))
+        return
+    if state["oracle_revealed"]:
+        await card(update, context, t(context, "oracle_reveal_already"))
+        return
+    if not confirm:
+        await render(update, t(context, "oracle_reveal_confirm"),
+                     [[button(context, "oracle_reveal_button", "oracle_reveal_confirm")],
+                      [button(context, "cancel_button", "manage")]])
+        return
+    status = db.reveal_oracle(game_id(), update.effective_user.id)
+    if status == "revealed":
+        await card(update, context, t(context, "oracle_reveal_done"))
+        await notify_all(context, "oracle_reveal_notice", ready_only=True)
+    else:
+        await card(update, context, t(context, "oracle_reveal_" + status
+                                      if status in ("already", "closed", "error") else "admin_only"))
+
+
 async def my_assignment(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if await open_game(update, context):
         await result(update, context)
@@ -559,8 +728,12 @@ async def notify_all(context, key, ready_only=False):
     people = db.get_ready_participants(game_id()) if ready_only else db.get_room_participants(game_id())
     for person in people:
         try:
-            markup = InlineKeyboardMarkup([[button(context, "result_button", "result")]]) if key == "draw_notice" else None
-            await context.bot.send_message(person[0], t(context, key), reply_markup=markup)
+            user_lang = context.application.user_data.get(person[0], {}).get("lang", "ru")
+            copy = COPY[user_lang if user_lang in COPY else "ru"]
+            action = "result" if key == "draw_notice" else "oracle" if key == "oracle_reveal_notice" else None
+            label = copy["result_button" if action == "result" else "oracle_button"] if action else None
+            markup = InlineKeyboardMarkup([[InlineKeyboardButton(label, callback_data=f"ui:{action}")]]) if action else None
+            await context.bot.send_message(person[0], copy[key], reply_markup=markup)
         except Exception as exc:
             logger.warning("Could not notify player %s: %s", person[0], exc)
 
@@ -908,6 +1081,21 @@ async def ui_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await roster(update, context)
     elif action == "result":
         await result(update, context)
+    elif action == "oracle":
+        try:
+            page = int(parts[2]) if len(parts) > 2 else 0
+        except ValueError:
+            page = 0
+        await oracle_panel(update, context, page=page)
+    elif action == "oracle_bet":
+        try:
+            await oracle_bet_prompt(update, context, int(parts[2]), int(parts[3]))
+        except (ValueError, IndexError):
+            await oracle_panel(update, context)
+    elif action == "oracle_reveal":
+        await reveal_oracle(update, context)
+    elif action == "oracle_reveal_confirm":
+        await reveal_oracle(update, context, confirm=True)
     elif action == "manage":
         await admin_panel(update, context)
     elif action == "exclude":
@@ -962,7 +1150,7 @@ async def private_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
     value = update.effective_message.text.strip()
     actions = {t(context, "kb_wish"): "wish", t(context, "kb_ready"): "ready",
                t(context, "kb_roster"): "roster", t(context, "kb_result"): "result",
-               t(context, "kb_santa"): "message",
+               t(context, "kb_santa"): "message", t(context, "oracle_button"): "oracle",
                t(context, "draw_button"): "draw", t(context, "stop_button"): "stop",
                t(context, "manage_button"): "manage", "🎲 Жеребьёвка": "draw",
                "Создать комнату 🛠️": "card", "Войти в комнату 🚪": "card",
@@ -979,6 +1167,8 @@ async def private_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
             await roster(update, context)
         elif action == "result":
             await result(update, context)
+        elif action == "oracle":
+            await oracle_panel(update, context)
         elif action == "draw":
             await draw(update, context)
         elif action == "stop":
@@ -989,7 +1179,9 @@ async def private_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
             await card(update, context)
         return
     pending = context.user_data.get("pending")
-    if pending:
+    if pending and pending.startswith("oracle:"):
+        await oracle_bet_input(update, context, pending, value)
+    elif pending:
         await apply_input(update, context, pending, value)
     else:
         await card(update, context)
@@ -1009,6 +1201,11 @@ async def chat_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
             await apply_input(update, context, "message", " ".join(context.args))
         else:
             await prompt(update, context, "message")
+
+
+async def oracle_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if await open_game(update, context):
+        await oracle_panel(update, context)
 
 
 async def set_date(update: Update, context: ContextTypes.DEFAULT_TYPE):

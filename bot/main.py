@@ -13,7 +13,7 @@ from bot.utils import db
 from bot.handlers.single_game_handlers import (
     start, help_command, menu_command, invite_command, cancel_command,
     setup, set_date, set_price, assign, lang_command, join,
-    participants, info, my_assignment, chat_command, wish,
+    participants, info, my_assignment, chat_command, oracle_command, wish,
     ui_callback, private_text, reminder_loop, chat_delivery_loop,
     deadline_command, exclude_command,
 )
@@ -93,6 +93,7 @@ def main():
     application.add_handler(CommandHandler("lang", lang_command))
     application.add_handler(CommandHandler("wish", wish))
     application.add_handler(CommandHandler("chat", chat_command))
+    application.add_handler(CommandHandler("oracle", oracle_command))
     application.add_handler(CallbackQueryHandler(ui_callback, pattern=r"^(ui:|assign_)"))
     application.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, private_text))
 
