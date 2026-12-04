@@ -7,6 +7,7 @@ from telegram.ext import ContextTypes
 from telegram.constants import ParseMode
 
 from bot.utils import get_lang, db
+from bot.handlers.menu_handlers import private_home, room_roster, invite_url, member_game, game_card, wish_compliment
 from bot.translations import get_text
 
 logger = logging.getLogger(__name__)
@@ -30,7 +31,7 @@ async def join(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     lang = get_lang(chat.id)
 
     if chat.type == "private":
-        await update.message.reply_text(get_text(lang, "join_group_only"))
+        await private_home(update, context)
         return
 
     # Check if group exists
@@ -44,34 +45,18 @@ async def join(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         await update.message.reply_text(get_text(lang, "join_already_assigned"))
         return
 
-    # Add participant
-    if db.add_participant(chat.id, user.id, user.username, user.first_name):
-        logger.info(
-            f"➕ New participant joined | "
-            f"Group: {chat.id} ({chat.title}) | "
-            f"User: {user.id} (@{user.username or 'N/A'}, {user.first_name})"
-        )
-        token = db.get_invite_token(chat.id)
-        rows = None
-        if token:
-            bot_name = (await context.bot.get_me()).username
-            rows = InlineKeyboardMarkup([[
-                InlineKeyboardButton(
-                    "🎁 Открыть игру" if lang == "ru" else "🎁 Open game",
-                    url=f"https://t.me/{bot_name}?start=join_{token}",
-                )
-            ]])
-        await update.message.reply_text(
-            get_text(lang, "join_success", name=user.first_name),
-            reply_markup=rows,
-        )
-    else:
-        logger.info(
-            f"Duplicate join attempt | "
-            f"Group: {chat.id} | "
-            f"User: {user.id} (@{user.username or 'N/A'})"
-        )
-        await update.message.reply_text(get_text(lang, "join_already_in", name=escape_markdown(user.first_name)))
+    token = db.get_invite_token(chat.id)
+    if not token:
+        await update.message.reply_text(get_text(lang, "join_setup_first"))
+        return
+    bot_name = (await context.bot.get_me()).username
+    rows = InlineKeyboardMarkup([[
+        InlineKeyboardButton("🎁 Открыть комнату" if lang == "ru" else "🎁 Open room",
+                             url=invite_url(bot_name, token))
+    ]])
+    await update.message.reply_text(
+        "Откройте бота по кнопке, чтобы войти в комнату." if lang == "ru" else
+        "Open the bot to join this room.", reply_markup=rows)
 
 
 async def participants(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -80,7 +65,11 @@ async def participants(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
     lang = get_lang(chat.id)
 
     if chat.type == "private":
-        await update.message.reply_text(get_text(lang, "participants_group_only"))
+        group_id = context.user_data.get("active_room")
+        if group_id and member_game(update.effective_user.id, group_id):
+            await room_roster(update, context, group_id)
+        else:
+            await private_home(update, context)
         return
 
     # Check if group exists
@@ -110,7 +99,11 @@ async def info(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     lang = get_lang(chat.id)
 
     if chat.type == "private":
-        await update.message.reply_text(get_text(lang, "info_group_only"))
+        group_id = context.user_data.get("active_room")
+        if group_id:
+            await game_card(update, context, group_id)
+        else:
+            await private_home(update, context)
         return
 
     # Check if group exists
@@ -291,7 +284,8 @@ async def wish(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
 
     if success_count > 0:
         await update.message.reply_text(
-            get_text(lang, "wish_set_success", wish=escape_markdown(wish_text)),
+            get_text(lang, "wish_set_success", wish=escape_markdown(wish_text)) +
+            "\n\n" + wish_compliment(context, lang),
             parse_mode=ParseMode.MARKDOWN
         )
     else:

@@ -56,6 +56,9 @@ class Database:
                 """)
                 # Existing games receive a link when an admin first opens /invite.
                 cursor.execute("ALTER TABLE groups ADD COLUMN IF NOT EXISTS invite_token TEXT")
+                cursor.execute("ALTER TABLE groups ADD COLUMN IF NOT EXISTS title TEXT")
+                cursor.execute("ALTER TABLE groups ADD COLUMN IF NOT EXISTS is_private_room BOOLEAN NOT NULL DEFAULT FALSE")
+                cursor.execute("CREATE SEQUENCE IF NOT EXISTS secret_santa_room_id_seq START WITH 1000000000000")
                 cursor.execute("CREATE UNIQUE INDEX IF NOT EXISTS groups_invite_token_idx ON groups (invite_token)")
 
                 # Participants table
@@ -85,6 +88,9 @@ class Database:
                         END IF;
                     END $$;
                 """)
+                # Previously enrolled participants remain ready after the migration.
+                cursor.execute("ALTER TABLE participants ADD COLUMN IF NOT EXISTS ready BOOLEAN NOT NULL DEFAULT TRUE")
+                cursor.execute("ALTER TABLE participants ADD COLUMN IF NOT EXISTS nickname TEXT")
 
                 conn.commit()
                 logger.info("Database tables initialized")
@@ -108,6 +114,38 @@ class Database:
         except psycopg.Error as e:
             logger.error(f"Error creating group {group_id}: {e}")
             return False
+
+    def create_private_room(self, admin_id: int, username: Optional[str], first_name: Optional[str], title: str) -> Optional[int]:
+        """Create a bot-only room; the organizer enters onboarding too."""
+        try:
+            with self.get_connection() as conn:
+                with conn.cursor() as cursor:
+                    token = secrets.token_urlsafe(18)
+                    cursor.execute("""
+                        INSERT INTO groups (group_id, admin_id, title, is_private_room, invite_token)
+                        VALUES (nextval('secret_santa_room_id_seq'), %s, %s, TRUE, %s)
+                        RETURNING group_id
+                    """, (admin_id, title, token))
+                    group_id = cursor.fetchone()[0]
+                    cursor.execute("""
+                        INSERT INTO participants (group_id, user_id, username, first_name, ready)
+                        VALUES (%s, %s, %s, %s, FALSE)
+                    """, (group_id, admin_id, username, first_name))
+                    conn.commit()
+                    return group_id
+        except psycopg.Error as e:
+            logger.error("Error creating private room for %s: %s", admin_id, e)
+            return None
+
+    def get_room_meta(self, group_id: int) -> Optional[Tuple]:
+        try:
+            with self.get_connection() as conn:
+                with conn.cursor() as cursor:
+                    cursor.execute("SELECT title, is_private_room, admin_id FROM groups WHERE group_id = %s", (group_id,))
+                    return cursor.fetchone()
+        except psycopg.Error as e:
+            logger.error("Error getting room metadata for %s: %s", group_id, e)
+            return None
 
     def get_group(self, group_id: int) -> Optional[Tuple]:
         """Get group information"""
@@ -172,12 +210,17 @@ class Database:
                     group_id, assigned = row
                     cursor.execute("SELECT 1 FROM participants WHERE group_id = %s AND user_id = %s", (group_id, user_id))
                     if cursor.fetchone():
+                        cursor.execute("""
+                            UPDATE participants SET username = %s, first_name = %s
+                            WHERE group_id = %s AND user_id = %s
+                        """, (username, first_name, group_id, user_id))
+                        conn.commit()
                         return "already", group_id
                     if assigned:
                         return "closed", group_id
                     cursor.execute("""
-                        INSERT INTO participants (group_id, user_id, username, first_name)
-                        VALUES (%s, %s, %s, %s) ON CONFLICT (group_id, user_id) DO NOTHING
+                        INSERT INTO participants (group_id, user_id, username, first_name, ready)
+                        VALUES (%s, %s, %s, %s, FALSE) ON CONFLICT (group_id, user_id) DO NOTHING
                         RETURNING user_id
                     """, (group_id, user_id, username, first_name))
                     inserted = cursor.fetchone()
@@ -193,7 +236,8 @@ class Database:
             with self.get_connection() as conn:
                 with conn.cursor() as cursor:
                     cursor.execute("""
-                        SELECT g.group_id, g.event_date, g.max_price, g.language, g.is_assigned, p.wish
+                        SELECT g.group_id, g.event_date, g.max_price, g.language, g.is_assigned,
+                               p.wish, p.ready, p.nickname
                         FROM participants p JOIN groups g ON g.group_id = p.group_id
                         WHERE p.user_id = %s ORDER BY g.created_at DESC, g.group_id DESC
                     """, (user_id,))
@@ -201,6 +245,73 @@ class Database:
         except psycopg.Error as e:
             logger.error("Error listing games for user %s: %s", user_id, e)
             return []
+
+    def get_room_participants(self, group_id: int) -> List[Tuple]:
+        """Return the public roster with nicknames and readiness."""
+        try:
+            with self.get_connection() as conn:
+                with conn.cursor() as cursor:
+                    cursor.execute("""
+                        SELECT user_id, username, first_name, nickname, ready
+                        FROM participants WHERE group_id = %s
+                        ORDER BY ready DESC, first_name, user_id
+                    """, (group_id,))
+                    return cursor.fetchall()
+        except psycopg.Error as e:
+            logger.error("Error listing room participants for %s: %s", group_id, e)
+            return []
+
+    def get_ready_participants(self, group_id: int) -> List[Tuple]:
+        """Return participants eligible for the draw."""
+        try:
+            with self.get_connection() as conn:
+                with conn.cursor() as cursor:
+                    cursor.execute("""
+                        SELECT user_id, username, first_name, assigned_to
+                        FROM participants WHERE group_id = %s AND ready = TRUE
+                    """, (group_id,))
+                    return cursor.fetchall()
+        except psycopg.Error as e:
+            logger.error("Error listing ready participants for %s: %s", group_id, e)
+            return []
+
+    def set_nickname(self, group_id: int, user_id: int, nickname: str) -> bool:
+        try:
+            with self.get_connection() as conn:
+                with conn.cursor() as cursor:
+                    cursor.execute("""
+                        UPDATE participants SET nickname = %s
+                        WHERE group_id = %s AND user_id = %s
+                    """, (nickname, group_id, user_id))
+                    conn.commit()
+                    return cursor.rowcount > 0
+        except psycopg.Error as e:
+            logger.error("Error setting nickname for %s in %s: %s", user_id, group_id, e)
+            return False
+
+    def mark_ready(self, group_id: int, user_id: int) -> str:
+        """Return ready/already/closed/not_member/error. Serialize with the draw."""
+        try:
+            with self.get_connection() as conn:
+                with conn.cursor() as cursor:
+                    cursor.execute("SELECT is_assigned FROM groups WHERE group_id = %s FOR UPDATE", (group_id,))
+                    row = cursor.fetchone()
+                    if not row:
+                        return "not_member"
+                    cursor.execute("SELECT ready FROM participants WHERE group_id = %s AND user_id = %s", (group_id, user_id))
+                    participant = cursor.fetchone()
+                    if not participant:
+                        return "not_member"
+                    if participant[0]:
+                        return "already"
+                    if row[0]:
+                        return "closed"
+                    cursor.execute("UPDATE participants SET ready = TRUE WHERE group_id = %s AND user_id = %s", (group_id, user_id))
+                    conn.commit()
+                    return "ready"
+        except psycopg.Error as e:
+            logger.error("Error marking %s ready in %s: %s", user_id, group_id, e)
+            return "error"
 
     def update_group_settings(self, group_id: int, event_date: Optional[str] = None, max_price: Optional[float] = None) -> bool:
         """Update group settings"""
@@ -277,7 +388,7 @@ class Database:
                         return False
                     # Get all participants
                     cursor.execute(
-                        "SELECT user_id FROM participants WHERE group_id = %s",
+                        "SELECT user_id FROM participants WHERE group_id = %s AND ready = TRUE",
                         (group_id,)
                     )
                     participants = [row[0] for row in cursor.fetchall()]
@@ -402,7 +513,7 @@ class Database:
                         SELECT DISTINCT g.group_id, g.language
                         FROM participants p
                         JOIN groups g ON p.group_id = g.group_id
-                        WHERE p.user_id = %s AND g.is_assigned = TRUE
+                        WHERE p.user_id = %s AND p.ready = TRUE AND g.is_assigned = TRUE
                     """, (user_id,))
                     results = cursor.fetchall()
                     return results

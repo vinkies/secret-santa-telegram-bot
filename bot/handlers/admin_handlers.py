@@ -9,7 +9,7 @@ from telegram.constants import ParseMode
 
 from bot.utils import get_lang, db
 from bot.translations import get_text
-from bot.handlers.menu_handlers import group_panel, button, markup
+from bot.handlers.menu_handlers import group_panel, button, markup, create_room_prompt, private_home, private_ui_callback
 
 logger = logging.getLogger(__name__)
 
@@ -32,7 +32,7 @@ async def setup(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     lang = get_lang(chat.id)
 
     if chat.type == "private":
-        await update.message.reply_text(get_text(lang, "setup_private_only"))
+        await create_room_prompt(update, context)
         return
 
     # Check if user is admin
@@ -63,7 +63,11 @@ async def set_date(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     lang = get_lang(chat.id)
 
     if chat.type == "private":
-        await update.message.reply_text(get_text(lang, "setdate_group_only"))
+        group_id = context.user_data.get("active_room")
+        if group_id:
+            await private_ui_callback(update, context, f"ui:date:{group_id}")
+        else:
+            await private_home(update, context)
         return
 
     # Check if user is admin
@@ -111,7 +115,11 @@ async def set_price(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     lang = get_lang(chat.id)
 
     if chat.type == "private":
-        await update.effective_message.reply_text(get_text(lang, "setprice_group_only"))
+        group_id = context.user_data.get("active_room")
+        if group_id:
+            await private_ui_callback(update, context, f"ui:price:{group_id}")
+        else:
+            await private_home(update, context)
         return
 
     # Check if user is admin
@@ -159,7 +167,11 @@ async def assign(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     lang = get_lang(chat.id)
 
     if chat.type == "private":
-        await update.message.reply_text(get_text(lang, "assign_group_only"))
+        group_id = context.user_data.get("active_room")
+        if group_id:
+            await private_ui_callback(update, context, f"ui:room_draw:{group_id}")
+        else:
+            await private_home(update, context)
         return
 
     # Check if user is admin
@@ -180,7 +192,7 @@ async def assign(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         return
 
     # Check minimum participants
-    parts = db.get_participants(chat.id)
+    parts = db.get_ready_participants(chat.id)
     if len(parts) < 2:
         await update.message.reply_text(get_text(lang, "assign_min_participants"))
         return
@@ -220,7 +232,7 @@ async def button_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
 
         # Assign Secret Santas
         if db.assign_secret_santas(group_id):
-            participants = db.get_participants(group_id)
+            participants = db.get_ready_participants(group_id)
             logger.info(
                 f"🎁 Secret Santas assigned | "
                 f"Group: {group_id} | "
@@ -301,7 +313,10 @@ async def lang_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
     current_lang = get_lang(chat.id)
 
     if chat.type == "private":
-        await update.message.reply_text(get_text(current_lang, "setup_private_only"))
+        if context.args and context.args[0].lower() in ("en", "ru"):
+            context.user_data["menu_lang"] = context.args[0].lower()
+            context.user_data.pop("keyboard_signature", None)
+        await private_home(update, context)
         return
 
     # Check if user is admin

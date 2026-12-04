@@ -4,11 +4,11 @@ A Telegram bot for organizing Secret Santa gift exchanges with your friends and 
 
 ## Features
 
-- Create Secret Santa groups in Telegram
+- Create private game rooms inside the bot; no group installation required
 - Set event date and maximum gift price
-- Easy participant management via private bot invite links
-- Private bot invite links: participants can join without entering the group chat
-- Button menus for games, wishes, results, invitations, and the draw
+- Invite people with a bot link that can be posted in any chat
+- Native Telegram buttons for rooms, wishes, nicknames, readiness and results
+- Room roster showing readiness, nicknames and Telegram identities
 - Random Secret Santa assignment ensuring no one gets themselves
 - Private DM notifications with assignments
 - Admin-controlled assignment process
@@ -181,32 +181,32 @@ The PostgreSQL data is persisted in a Docker volume named `postgres-data`, ensur
 
 ## Usage
 
-### Setting Up a Secret Santa Group
+### Create a room without adding the bot to a group
 
-1. Add the bot to a Telegram group
-2. An admin uses `/setup` to initialize Secret Santa
-3. Open `/menu` or `/invite` in the group and share the bot link
-4. Set the event date with `/setdate YYYY-MM-DD` and the gift budget with `/setprice AMOUNT`
+1. Open a private chat with the bot and press **Start**.
+2. Press **Создать комнату 🛠️**, send a room name, and finish your own registration with **Готово ✅**.
+3. Open **Ссылка на комнату 🔗** and post the link in your group chat. The group is only a place to share the link.
+4. As room creator, use the room card to set the event date and budget and to run the draw.
 
 The invite link looks like `https://t.me/<bot_username>?start=join_<random_token>`. Each group has a stable, random link. An admin can replace it from the invite screen; the previous link then stops working. A person with the link can join the game, so share it only with intended participants.
 
-### Joining as a Participant
+### Joining a room
 
 1. Open the bot link and press **Start**
-2. The bot enrolls you and opens your game card; you do not need to join the group chat
-3. Use **Wish** to write a private gift wish
-4. Use **My games** to switch between games
+2. The bot opens the room immediately. Add an optional gift wish and nickname, then press **Готово ✅**.
+3. The other participants receive a notice when you become ready. Everyone can open **Кто в комнате 👥** to see names and readiness. A nickname is shown alongside the real Telegram identity.
+4. You can edit your wish later. Use **Мои комнаты 🎁** to switch rooms.
 
-The old `/join` group command also works. It gives participants a button to open the bot privately.
+The old group `/join` command provides a button to open the bot privately.
 
 ### Assigning Secret Santas
 
-1. Admin opens `/menu` in the group and taps **Draw** after everyone has joined
+1. The room creator taps **Жеребьёвка** after at least two people have pressed **Готово**
 2. Confirm the draw
-3. Each participant receives a private DM with their assignment
+3. Ready participants receive a private DM with a button to see their assignment
 4. Participants can revisit the result and send an anonymous message using buttons in that game card
 
-The bot still supports `/assign` and the existing commands. In the new button menu, wishes and anonymous messages are scoped to the selected game.
+The bot still supports the old group flow and commands. In the button menu, wishes and anonymous messages are scoped to the selected room.
 
 ## Commands
 
@@ -216,14 +216,15 @@ The bot still supports `/assign` and the existing commands. In the new button me
 - `/invite` - Show the bot invite link (admin only)
 - `/setdate YYYY-MM-DD` - Set event date (admin only)
 - `/setprice <amount>` - Set max gift price (admin only)
-- `/join` - Join the Secret Santa
+- `/join` - Show a button that opens the bot's room invitation
 - `/participants` - View all participants
 - `/info` - View group settings
 - `/assign` - Assign Secret Santas with confirmation button (admin only)
 - `/lang <code>` - Change language (en/ru) (admin only)
 
 **Private Commands:**
-- `/start` - Get bot information
+- `/start` - Open the bot or enter a linked room
+- `/setup` - Create a room
 - `/menu` - Open the private game menu
 - `/cancel` - Cancel a wish or message prompt
 - `/myassignment` - View your assignment (received after admin assigns)
@@ -238,7 +239,7 @@ After Secret Santas are assigned, participants can communicate anonymously with 
 
 2. **Your Secret Santa receives:** An anonymous message saying it's from their Secret Santa recipient
 
-3. **Privacy:** Messages are completely anonymous - your Secret Santa won't see your name
+3. **Privacy:** The sender's identity is not included in the relayed message
 
 4. **Multiple groups:** If you're in multiple Secret Santa groups, messages will be sent to all your Secret Santas
 
@@ -303,8 +304,8 @@ secret-santa-telegram-bot/
 ## Database
 
 The bot uses PostgreSQL to store:
-- Group information (admin, event date, max price, language preference)
-- Participants (user ID, username, name)
+- Room information (creator, title, invite link, event date, budget and language)
+- Participants (Telegram ID, username, name, optional nickname, readiness and wish)
 - Secret Santa assignments
 
 ### Database Features
@@ -317,7 +318,7 @@ The bot uses PostgreSQL to store:
 
 ## Privacy & Security
 
-- **Admin controls**: Only group admins can create groups and assign Secret Santas
+- **Room controls**: Only the room creator can change its settings and run the draw
 - **Secure storage**: Assignments are stored in a PostgreSQL database with proper authentication
 - **Private notifications**: Each user receives their assignment via private DM
 - **Data isolation**: Users can only see their own assignment, not others
@@ -333,7 +334,7 @@ The bot uses PostgreSQL to store:
 
 - Check that the bot token is correct in `.env`
 - Ensure the bot is running (`docker compose logs -f bot` for Docker)
-- Verify the bot is added to the group
+- Open a private chat with the bot and press **Start**
 - Check database connectivity (see below)
 
 ### Database connection errors
@@ -346,10 +347,9 @@ The bot uses PostgreSQL to store:
 
 ### Can't create a bot invite link
 
-- Run `/setup` in the group first
-- Run `/invite` as a group admin
+- Create a room in the private bot chat and use its invite button
 - Make sure the bot has a Telegram username
-- The group must be a regular group (not a channel)
+- A group chat is optional and is only needed if you want to share the link there
 
 ### Participants don't receive DMs
 
