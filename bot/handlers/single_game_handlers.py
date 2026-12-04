@@ -2,7 +2,8 @@
 
 import html
 import logging
-from datetime import datetime
+import asyncio
+from datetime import datetime, timedelta, timezone
 
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, ReplyKeyboardMarkup, ReplyKeyboardRemove, Update
 from telegram.constants import ParseMode
@@ -12,6 +13,7 @@ from bot.compliments import wish_compliment
 from bot.utils import db
 
 logger = logging.getLogger(__name__)
+MSK = timezone(timedelta(hours=3))
 
 COPY = {
     "ru": {
@@ -78,6 +80,26 @@ COPY = {
         "confirm_draw": "Да, провести", "confirm_stop": "Да, остановить",
         "cancel_button": "Отмена", "back_button": "‹ Назад", "result_button": "🎁 Мой результат",
         "reply_santa": "💬 Ответить Санте", "reply_recipient": "🎁 Ответить получателю",
+        "manage_button": "⚙️ Управление", "manage": "⚙️ <b>Управление игрой</b>\n\n📅 Дата: {date}\n💰 Бюджет: {price}\n⏰ Дедлайн готовности: {deadline}\n👥 Готовы: {ready}/{total}\n⏳ Ждём: {pending}\n🚫 Запрещённых пар: {exclusions}",
+        "pending_names": "Ещё не готовы:",
+        "deadline_button": "⏰ Дедлайн", "deadline_prompt": "Напишите дедлайн готовности в формате ДД.ММ.ГГГГ ЧЧ:ММ (МСК). Он запускает напоминания, но не закрывает вступление. Для удаления напишите «убрать».",
+        "deadline_saved": "✅ Дедлайн сохранён: {deadline} МСК.", "deadline_cleared": "✅ Дедлайн удалён.",
+        "deadline_invalid": "Нужна будущая дата в формате ДД.ММ.ГГГГ ЧЧ:ММ (МСК) или слово «убрать».",
+        "deadline_error": "Не удалось изменить дедлайн. После жеребьёвки сначала остановите игру.",
+        "exclude_button": "🚫 Запрет пар", "exclude_title": "🚫 <b>Запрет пар</b>\n\n{pairs}\n\nЗапрет действует в обе стороны. Выберите участника, чтобы добавить пару.",
+        "exclude_empty": "Запретов пока нет.", "exclude_pick": "Выберите первого участника:",
+        "exclude_with": "Выберите, с кем нельзя поставить в пару {name}:",
+        "exclude_add_button": "➕ Добавить запрет", "exclude_added": "✅ Пара добавлена в запрет.",
+        "exclude_already": "Эта пара уже запрещена.", "exclude_closed": "После жеребьёвки сначала остановите игру.",
+        "exclude_invalid": "Оба участника должны быть в игре и не совпадать.",
+        "exclude_forbidden": "Действие доступно только админу.", "exclude_error": "Не удалось изменить запрет.",
+        "exclude_removed": "✅ Запрет удалён.", "exclude_remove_error": "Не удалось удалить запрет.",
+        "exclude_impossible": "⚠️ С текущими запретами жеребьёвка для готовых участников невозможна.",
+        "draw_conflict": "С этими запретами невозможно назначить подарок каждому готовому участнику. Измените запреты или состав игроков.",
+        "remind_before": "⏰ Дедлайн готовности — {deadline} МСК. Если участвуете, нажмите «Готово».",
+        "remind_due": "⏰ Дедлайн готовности наступил. Вы всё ещё не готовы. Админ видит ваш статус; вступление пока открыто.",
+        "admin_deadline_summary": "⏰ Дедлайн готовности наступил. Ещё не готовы ({count}):\n{people}",
+        "prev_button": "‹ Назад", "next_button": "Далее ›",
     },
     "en": {
         "pending": "🎄 <b>Secret Santa</b>\n\nYou're in! Want to add a gift wish? It's optional. Tap Done when you're ready.\n\n👥 Ready: {ready}/{total}\n📝 Wish: {wish}\n🎭 Nickname: {nickname}",
@@ -143,6 +165,26 @@ COPY = {
         "confirm_draw": "Yes, draw", "confirm_stop": "Yes, stop",
         "cancel_button": "Cancel", "back_button": "‹ Back", "result_button": "🎁 My result",
         "reply_santa": "💬 Reply to Santa", "reply_recipient": "🎁 Reply to recipient",
+        "manage_button": "⚙️ Manage", "manage": "⚙️ <b>Manage game</b>\n\n📅 Date: {date}\n💰 Budget: {price}\n⏰ Ready deadline: {deadline}\n👥 Ready: {ready}/{total}\n⏳ Waiting: {pending}\n🚫 Excluded pairs: {exclusions}",
+        "pending_names": "Still pending:",
+        "deadline_button": "⏰ Deadline", "deadline_prompt": "Send the ready deadline as DD.MM.YYYY HH:MM (Moscow time). It triggers reminders but does not close registration. Send ‘remove’ to clear it.",
+        "deadline_saved": "✅ Deadline saved: {deadline} Moscow time.", "deadline_cleared": "✅ Deadline removed.",
+        "deadline_invalid": "Use a future date as DD.MM.YYYY HH:MM (Moscow time), or send ‘remove’.",
+        "deadline_error": "Could not change the deadline. After the draw, stop the game first.",
+        "exclude_button": "🚫 Exclude pairs", "exclude_title": "🚫 <b>Excluded pairs</b>\n\n{pairs}\n\nExclusions work both ways. Choose a player to add a pair.",
+        "exclude_empty": "No exclusions yet.", "exclude_pick": "Choose the first player:",
+        "exclude_with": "Choose who cannot be paired with {name}:",
+        "exclude_add_button": "➕ Add exclusion", "exclude_added": "✅ Pair excluded.",
+        "exclude_already": "This pair is already excluded.", "exclude_closed": "Stop the game before changing exclusions.",
+        "exclude_invalid": "Choose two different players in the game.",
+        "exclude_forbidden": "Only the admin can do that.", "exclude_error": "Could not change the exclusion.",
+        "exclude_removed": "✅ Exclusion removed.", "exclude_remove_error": "Could not remove the exclusion.",
+        "exclude_impossible": "⚠️ A draw is impossible with these exclusions and ready players.",
+        "draw_conflict": "These exclusions prevent a complete draw for ready players. Change the exclusions or the player list.",
+        "remind_before": "⏰ The ready deadline is {deadline} Moscow time. If you're playing, tap Done.",
+        "remind_due": "⏰ The ready deadline has passed and you're still not ready. The admin can see your status; registration is still open.",
+        "admin_deadline_summary": "⏰ Ready deadline reached. Still waiting for {count}:\n{people}",
+        "prev_button": "‹ Previous", "next_button": "Next ›",
     },
 }
 
@@ -166,6 +208,10 @@ def member(user_id):
 def is_admin(user_id):
     game = db.get_group(game_id())
     return bool(game and game[1] == user_id)
+
+
+def format_deadline(value):
+    return value.astimezone(MSK).strftime("%d.%m.%Y %H:%M") if value else None
 
 
 def button(context, key, action):
@@ -226,11 +272,37 @@ async def card(update, context, note=None):
         text = html.escape(note) + "\n\n" + text
     rows = [[button(context, "nick_button", "nick")]]
     if is_admin(update.effective_user.id):
-        rows.append([button(context, "date_button", "date"), button(context, "price_button", "price")])
-        rows.append([button(context, "stop_button" if assigned else "draw_button",
-                            "stop" if assigned else "draw")])
+        rows.append([button(context, "manage_button", "manage")])
     await render(update, text, rows)
     await sync_keyboard(update, context, game)
+
+
+async def admin_panel(update, context):
+    if not is_admin(update.effective_user.id):
+        await card(update, context, t(context, "admin_only"))
+        return
+    group = db.get_group(game_id())
+    people = db.get_room_participants(game_id())
+    ready = sum(bool(person[4]) for person in people)
+    deadline = db.get_readiness_deadline()
+    text = t(context, "manage", date=html.escape(group[2]) if group[2] else t(context, "not_set"),
+             price=f"{group[3]:g}" if group[3] else t(context, "not_set"),
+             deadline=(format_deadline(deadline) + " МСК") if deadline else t(context, "not_set"),
+             ready=ready, total=len(people), pending=len(people) - ready,
+             exclusions=len(db.get_excluded_pairs()))
+    waiting = [person for person in people if not person[4]]
+    if waiting:
+        text += "\n\n" + t(context, "pending_names") + "\n"
+        text += "\n".join("• " + person_identity(person)[0] + " · " + person_identity(person)[1]
+                          for person in waiting[:15])
+        if len(waiting) > 15:
+            text += f"\n… +{len(waiting) - 15}"
+    rows = [[button(context, "date_button", "date"), button(context, "price_button", "price")],
+            [button(context, "deadline_button", "deadline"), button(context, "exclude_button", "exclude")],
+            [button(context, "stop_button" if group[5] else "draw_button",
+                    "stop" if group[5] else "draw")],
+            [button(context, "back_button", "card")]]
+    await render(update, text, rows)
 
 
 async def open_game(update, context):
@@ -295,6 +367,101 @@ def person_identity(person):
     user_id, username, first_name, nickname, _ = person
     real = "@" + username if username else f"{first_name or user_id} · ID {user_id}"
     return html.escape(nickname or first_name or real), html.escape(real)
+
+
+def player_button_name(person):
+    user_id, username, first_name, nickname, _ = person
+    name = nickname or first_name or str(user_id)
+    return (f"{name} (@{username})" if username else f"{name} (ID {user_id})")[:55]
+
+
+async def excluded_pairs_panel(update, context, page=0, note=None):
+    if not is_admin(update.effective_user.id):
+        await card(update, context, t(context, "admin_only"))
+        return
+    pairs = db.get_excluded_pairs()
+    people = {person[0]: person for person in db.get_room_participants(game_id())}
+    pages = max(1, (len(pairs) + 7) // 8)
+    page = max(0, min(page, pages - 1))
+    shown = pairs[page * 8:(page + 1) * 8]
+    lines = []
+    rows = []
+    assigned = db.is_group_assigned(game_id())
+    for a, b in shown:
+        first = player_button_name(people[a]) if a in people else str(a)
+        second = player_button_name(people[b]) if b in people else str(b)
+        lines.append(f"• {html.escape(first)} ↔ {html.escape(second)}")
+        if not assigned:
+            rows.append([InlineKeyboardButton("✕ " + first[:18] + " ↔ " + second[:18],
+                                              callback_data=f"ui:exclude_remove:{a}:{b}")])
+    if page > 0 or page + 1 < pages:
+        nav = []
+        if page > 0:
+            nav.append(button(context, "prev_button", f"exclude:{page - 1}"))
+        if page + 1 < pages:
+            nav.append(button(context, "next_button", f"exclude:{page + 1}"))
+        rows.append(nav)
+    if not assigned:
+        rows.append([button(context, "exclude_add_button", "exclude_pick:0")])
+    rows.append([button(context, "back_button", "manage")])
+    body = t(context, "exclude_title", pairs="\n".join(lines) or t(context, "exclude_empty"))
+    if assigned:
+        body += "\n\n" + t(context, "exclude_closed")
+    if note:
+        body = html.escape(note) + "\n\n" + body
+    await render(update, body, rows)
+
+
+async def exclude_first_panel(update, context, page=0):
+    if not is_admin(update.effective_user.id):
+        await card(update, context, t(context, "admin_only"))
+        return
+    if db.is_group_assigned(game_id()):
+        await excluded_pairs_panel(update, context, note=t(context, "exclude_closed"))
+        return
+    people = db.get_room_participants(game_id())
+    pages = max(1, (len(people) + 7) // 8)
+    page = max(0, min(page, pages - 1))
+    rows = [[InlineKeyboardButton(player_button_name(p), callback_data=f"ui:exclude_with:{p[0]}:0")]
+            for p in people[page * 8:(page + 1) * 8]]
+    if page > 0 or page + 1 < pages:
+        nav = []
+        if page > 0:
+            nav.append(button(context, "prev_button", f"exclude_pick:{page - 1}"))
+        if page + 1 < pages:
+            nav.append(button(context, "next_button", f"exclude_pick:{page + 1}"))
+        rows.append(nav)
+    rows.append([button(context, "back_button", "exclude:0")])
+    await render(update, t(context, "exclude_pick"), rows)
+
+
+async def exclude_second_panel(update, context, first_id, page=0):
+    if not is_admin(update.effective_user.id):
+        await card(update, context, t(context, "admin_only"))
+        return
+    if db.is_group_assigned(game_id()):
+        await excluded_pairs_panel(update, context, note=t(context, "exclude_closed"))
+        return
+    all_people = db.get_room_participants(game_id())
+    first = next((p for p in all_people if p[0] == first_id), None)
+    if not first:
+        await excluded_pairs_panel(update, context, note=t(context, "exclude_invalid"))
+        return
+    people = [p for p in all_people if p[0] != first_id]
+    pages = max(1, (len(people) + 7) // 8)
+    page = max(0, min(page, pages - 1))
+    rows = [[InlineKeyboardButton(player_button_name(p),
+                                 callback_data=f"ui:exclude_add:{first_id}:{p[0]}")]
+            for p in people[page * 8:(page + 1) * 8]]
+    if page > 0 or page + 1 < pages:
+        nav = []
+        if page > 0:
+            nav.append(button(context, "prev_button", f"exclude_with:{first_id}:{page - 1}"))
+        if page + 1 < pages:
+            nav.append(button(context, "next_button", f"exclude_with:{first_id}:{page + 1}"))
+        rows.append(nav)
+    rows.append([button(context, "back_button", "exclude_pick:0")])
+    await render(update, t(context, "exclude_with", name=html.escape(player_button_name(first))), rows)
 
 
 async def roster(update, context):
@@ -367,6 +534,50 @@ async def notify_all(context, key, ready_only=False):
             logger.warning("Could not notify player %s: %s", person[0], exc)
 
 
+async def send_due_reminders(application):
+    due = db.claim_due_reminder()
+    if not due:
+        return
+    stage, deadline = due
+    pending = [person for person in db.get_room_participants(game_id()) if not person[4]]
+    for person in pending:
+        user_lang = application.user_data.get(person[0], {}).get("lang", "ru")
+        copy = COPY[user_lang if user_lang in COPY else "ru"]
+        key = "remind_before" if stage == 1 else "remind_due"
+        text = copy[key].format(deadline=format_deadline(deadline))
+        markup = InlineKeyboardMarkup([[
+            InlineKeyboardButton(copy["kb_ready"], callback_data="ui:ready")
+        ]])
+        try:
+            await application.bot.send_message(person[0], text, reply_markup=markup)
+        except Exception as exc:
+            logger.warning("Could not send readiness reminder to %s: %s", person[0], exc)
+    if stage == 2:
+        group = db.get_group(game_id())
+        if group:
+            lines = []
+            for person in pending[:30]:
+                display, real = person_identity(person)
+                lines.append(f"• {display} · Telegram: {real}")
+            if len(pending) > 30:
+                lines.append(f"… +{len(pending) - 30}")
+            text = COPY["ru"]["admin_deadline_summary"].format(
+                count=len(pending), people="\n".join(lines) or "—")
+            try:
+                await application.bot.send_message(group[1], text, parse_mode=ParseMode.HTML)
+            except Exception as exc:
+                logger.warning("Could not send deadline summary to admin: %s", exc)
+
+
+async def reminder_loop(application):
+    while True:
+        try:
+            await send_due_reminders(application)
+        except Exception:
+            logger.exception("Readiness reminder loop failed")
+        await asyncio.sleep(60)
+
+
 async def relay(update, context, action, message):
     game = member(update.effective_user.id)
     if not game or not game[4] or not game[6]:
@@ -401,7 +612,7 @@ async def relay(update, context, action, message):
 
 async def prompt(update, context, action):
     game = member(update.effective_user.id)
-    if action in ("date", "price") and not is_admin(update.effective_user.id):
+    if action in ("date", "price", "deadline") and not is_admin(update.effective_user.id):
         await card(update, context, t(context, "admin_only"))
         return
     if action in ("message", "message_recipient") and not (game and game[4] and game[6]):
@@ -450,6 +661,20 @@ async def handle_input(update, context, action, value):
         except ValueError:
             return "price_invalid"
         return "price_saved" if db.update_group_settings(game_id(), max_price=price) else "save_error"
+    if action == "deadline":
+        if not is_admin(user_id):
+            return "admin_only"
+        if value.lower() in ("убрать", "remove"):
+            return "deadline_cleared" if db.set_readiness_deadline(user_id, None) else "deadline_error"
+        try:
+            deadline = datetime.strptime(value, "%d.%m.%Y %H:%M").replace(tzinfo=MSK)
+            if deadline <= datetime.now(MSK):
+                raise ValueError
+        except ValueError:
+            return "deadline_invalid"
+        if not db.set_readiness_deadline(user_id, deadline):
+            return "deadline_error"
+        return t(context, "deadline_saved", deadline=format_deadline(deadline))
     if action in ("message", "message_recipient"):
         return await relay(update, context, action, value)
     return "error"
@@ -457,12 +682,13 @@ async def handle_input(update, context, action, value):
 
 async def apply_input(update, context, action, value):
     result = await handle_input(update, context, action, value)
-    if result in ("wish_invalid", "nick_invalid", "date_invalid", "price_invalid", "message_invalid",
-                  "save_error", "admin_only", "assignment_wait", "message_error", "error"):
+    if result in ("wish_invalid", "nick_invalid", "date_invalid", "price_invalid", "deadline_invalid",
+                  "deadline_error", "message_invalid", "save_error", "admin_only", "assignment_wait",
+                  "message_error", "error"):
         await update.effective_message.reply_text(t(context, result))
         return
     context.user_data.pop("pending", None)
-    await card(update, context, result if action == "wish" else t(context, result))
+    await card(update, context, result if action == "wish" or (action == "deadline" and result != "deadline_cleared") else t(context, result))
 
 
 async def mark_ready(update, context):
@@ -483,13 +709,16 @@ async def draw(update, context, confirm=False):
     if count < 2:
         await card(update, context, t(context, "draw_few"))
         return
+    if not db.can_assign_single_game():
+        await card(update, context, t(context, "draw_conflict"))
+        return
     if not confirm:
         await render(update, t(context, "draw_confirm", count=count),
                      [[button(context, "confirm_draw", "draw_confirm")],
                       [button(context, "cancel_button", "card")]])
         return
     if not db.assign_secret_santas(game_id()):
-        await card(update, context, t(context, "draw_error"))
+        await card(update, context, t(context, "draw_conflict" if not db.can_assign_single_game() else "draw_error"))
         return
     await card(update, context, t(context, "draw_done"))
     await notify_all(context, "draw_notice", ready_only=True)
@@ -517,7 +746,8 @@ async def stop(update, context, confirm=False):
 async def ui_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.callback_query.answer()
     data = update.callback_query.data or ""
-    action = data.split(":")[1] if data.startswith("ui:") else "card"
+    parts = data.split(":")
+    action = parts[1] if data.startswith("ui:") and len(parts) > 1 else "card"
     if not await open_game(update, context):
         return
     if action == "language":
@@ -528,7 +758,36 @@ async def ui_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await roster(update, context)
     elif action == "result":
         await result(update, context)
-    elif action in ("wish", "nick", "date", "price", "message", "message_recipient"):
+    elif action == "manage":
+        await admin_panel(update, context)
+    elif action == "exclude":
+        try:
+            page = int(parts[2]) if len(parts) > 2 else 0
+        except ValueError:
+            page = 0
+        await excluded_pairs_panel(update, context, page)
+    elif action in ("exclude_pick", "exclude_with", "exclude_add", "exclude_remove"):
+        if not is_admin(update.effective_user.id):
+            await card(update, context, t(context, "admin_only"))
+            return
+        try:
+            if action == "exclude_pick":
+                await exclude_first_panel(update, context, int(parts[2]))
+            elif action == "exclude_with":
+                await exclude_second_panel(update, context, int(parts[2]), int(parts[3]))
+            elif action == "exclude_add":
+                status = db.add_excluded_pair(update.effective_user.id, int(parts[2]), int(parts[3]))
+                note = t(context, "exclude_" + status)
+                if status == "added" and len(db.get_ready_participants(game_id())) >= 2 and not db.can_assign_single_game():
+                    note += "\n" + t(context, "exclude_impossible")
+                await excluded_pairs_panel(update, context, note=note)
+            else:
+                removed = db.remove_excluded_pair(update.effective_user.id, int(parts[2]), int(parts[3]))
+                await excluded_pairs_panel(update, context,
+                                           note=t(context, "exclude_removed" if removed else "exclude_remove_error"))
+        except (IndexError, ValueError):
+            await excluded_pairs_panel(update, context, note=t(context, "exclude_invalid"))
+    elif action in ("wish", "nick", "date", "price", "deadline", "message", "message_recipient"):
         await prompt(update, context, action)
     elif action == "ready":
         await mark_ready(update, context)
@@ -608,6 +867,19 @@ async def set_price(update: Update, context: ContextTypes.DEFAULT_TYPE):
             await apply_input(update, context, "price", context.args[0])
         else:
             await prompt(update, context, "price")
+
+
+async def deadline_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if await open_game(update, context):
+        if context.args:
+            await apply_input(update, context, "deadline", " ".join(context.args))
+        else:
+            await prompt(update, context, "deadline")
+
+
+async def exclude_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if await open_game(update, context):
+        await excluded_pairs_panel(update, context)
 
 
 async def assign(update: Update, context: ContextTypes.DEFAULT_TYPE):

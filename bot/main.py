@@ -3,6 +3,8 @@ Secret Santa Telegram Bot
 Main application entry point
 """
 import logging
+import asyncio
+from contextlib import suppress
 from telegram import Update
 from telegram.ext import Application, CommandHandler, CallbackQueryHandler, ContextTypes, MessageHandler, filters
 
@@ -12,7 +14,7 @@ from bot.handlers.single_game_handlers import (
     start, help_command, menu_command, invite_command, cancel_command,
     setup, set_date, set_price, assign, lang_command, join,
     participants, info, my_assignment, chat_command, wish,
-    ui_callback, private_text,
+    ui_callback, private_text, reminder_loop, deadline_command, exclude_command,
 )
 
 # Enable logging
@@ -25,6 +27,18 @@ logger = logging.getLogger(__name__)
 # Suppress verbose httpx logs (only show warnings and errors)
 logging.getLogger("httpx").setLevel(logging.WARNING)
 logging.getLogger("httpcore").setLevel(logging.WARNING)
+
+
+async def start_reminders(application):
+    application.bot_data["reminder_task"] = asyncio.create_task(reminder_loop(application))
+
+
+async def stop_reminders(application):
+    task = application.bot_data.pop("reminder_task", None)
+    if task:
+        task.cancel()
+        with suppress(asyncio.CancelledError):
+            await task
 
 
 async def error_handler(update: object, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -52,7 +66,8 @@ def main():
         return
 
     # Create the Application
-    application = Application.builder().token(token).build()
+    application = (Application.builder().token(token)
+                   .post_init(start_reminders).post_shutdown(stop_reminders).build())
 
     # Register command handlers
     application.add_handler(CommandHandler("start", start))
@@ -63,6 +78,8 @@ def main():
     application.add_handler(CommandHandler("setup", setup))
     application.add_handler(CommandHandler("setdate", set_date))
     application.add_handler(CommandHandler("setprice", set_price))
+    application.add_handler(CommandHandler("deadline", deadline_command))
+    application.add_handler(CommandHandler("exclude", exclude_command))
     application.add_handler(CommandHandler("join", join))
     application.add_handler(CommandHandler("participants", participants))
     application.add_handler(CommandHandler("info", info))

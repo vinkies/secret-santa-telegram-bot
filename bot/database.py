@@ -3,9 +3,11 @@ import psycopg
 from psycopg.rows import tuple_row
 from psycopg_pool import ConnectionPool
 from typing import Optional, List, Tuple
-import random
 import logging
 import secrets
+from datetime import datetime, timedelta, timezone
+
+from bot.matching import make_assignments
 
 logger = logging.getLogger(__name__)
 
@@ -59,6 +61,8 @@ class Database:
                 cursor.execute("ALTER TABLE groups ADD COLUMN IF NOT EXISTS invite_token TEXT")
                 cursor.execute("ALTER TABLE groups ADD COLUMN IF NOT EXISTS title TEXT")
                 cursor.execute("ALTER TABLE groups ADD COLUMN IF NOT EXISTS is_private_room BOOLEAN NOT NULL DEFAULT FALSE")
+                cursor.execute("ALTER TABLE groups ADD COLUMN IF NOT EXISTS readiness_deadline TIMESTAMPTZ")
+                cursor.execute("ALTER TABLE groups ADD COLUMN IF NOT EXISTS reminder_stage SMALLINT NOT NULL DEFAULT 0")
                 cursor.execute("CREATE SEQUENCE IF NOT EXISTS secret_santa_room_id_seq START WITH 1000000000000")
                 cursor.execute("CREATE UNIQUE INDEX IF NOT EXISTS groups_invite_token_idx ON groups (invite_token)")
 
@@ -92,6 +96,15 @@ class Database:
                 # Previously enrolled participants remain ready after the migration.
                 cursor.execute("ALTER TABLE participants ADD COLUMN IF NOT EXISTS ready BOOLEAN NOT NULL DEFAULT TRUE")
                 cursor.execute("ALTER TABLE participants ADD COLUMN IF NOT EXISTS nickname TEXT")
+                cursor.execute("""
+                    CREATE TABLE IF NOT EXISTS excluded_pairs (
+                        group_id BIGINT NOT NULL REFERENCES groups(group_id) ON DELETE CASCADE,
+                        user_a BIGINT NOT NULL,
+                        user_b BIGINT NOT NULL,
+                        PRIMARY KEY (group_id, user_a, user_b),
+                        CHECK (user_a < user_b)
+                    )
+                """)
 
                 conn.commit()
                 logger.info("Database tables initialized")
@@ -344,6 +357,125 @@ class Database:
             logger.error("Error listing ready participants for %s: %s", group_id, e)
             return []
 
+    def get_excluded_pairs(self) -> List[Tuple[int, int]]:
+        try:
+            with self.get_connection() as conn:
+                with conn.cursor() as cursor:
+                    cursor.execute("SELECT user_a, user_b FROM excluded_pairs WHERE group_id = %s ORDER BY user_a, user_b",
+                                   (self.single_game_id,))
+                    return cursor.fetchall()
+        except psycopg.Error as exc:
+            logger.error("Could not list excluded pairs: %s", exc)
+            return []
+
+    def add_excluded_pair(self, admin_id: int, first: int, second: int) -> str:
+        if first == second or self.single_game_id is None:
+            return "invalid"
+        a, b = sorted((first, second))
+        try:
+            with self.get_connection() as conn:
+                with conn.cursor() as cursor:
+                    cursor.execute("SELECT admin_id, is_assigned FROM groups WHERE group_id = %s FOR UPDATE",
+                                   (self.single_game_id,))
+                    state = cursor.fetchone()
+                    if not state or state[0] != admin_id:
+                        return "forbidden"
+                    if state[1]:
+                        return "closed"
+                    cursor.execute("""
+                        SELECT COUNT(*) FROM participants
+                        WHERE group_id = %s AND user_id IN (%s, %s)
+                    """, (self.single_game_id, a, b))
+                    if cursor.fetchone()[0] != 2:
+                        return "invalid"
+                    cursor.execute("""
+                        INSERT INTO excluded_pairs (group_id, user_a, user_b)
+                        VALUES (%s, %s, %s) ON CONFLICT DO NOTHING
+                    """, (self.single_game_id, a, b))
+                    added = cursor.rowcount > 0
+                    conn.commit()
+                    return "added" if added else "already"
+        except psycopg.Error as exc:
+            logger.error("Could not add excluded pair: %s", exc)
+            return "error"
+
+    def remove_excluded_pair(self, admin_id: int, first: int, second: int) -> bool:
+        a, b = sorted((first, second))
+        try:
+            with self.get_connection() as conn:
+                with conn.cursor() as cursor:
+                    cursor.execute("SELECT admin_id, is_assigned FROM groups WHERE group_id = %s FOR UPDATE",
+                                   (self.single_game_id,))
+                    state = cursor.fetchone()
+                    if not state or state[0] != admin_id or state[1]:
+                        return False
+                    cursor.execute("DELETE FROM excluded_pairs WHERE group_id = %s AND user_a = %s AND user_b = %s",
+                                   (self.single_game_id, a, b))
+                    removed = cursor.rowcount > 0
+                    conn.commit()
+                    return removed
+        except psycopg.Error as exc:
+            logger.error("Could not remove excluded pair: %s", exc)
+            return False
+
+    def can_assign_single_game(self) -> bool:
+        users = [row[0] for row in self.get_ready_participants(self.single_game_id)]
+        return make_assignments(users, self.get_excluded_pairs()) is not None
+
+    def get_readiness_deadline(self):
+        try:
+            with self.get_connection() as conn:
+                with conn.cursor() as cursor:
+                    cursor.execute("SELECT readiness_deadline FROM groups WHERE group_id = %s",
+                                   (self.single_game_id,))
+                    row = cursor.fetchone()
+                    return row[0] if row else None
+        except psycopg.Error as exc:
+            logger.error("Could not read readiness deadline: %s", exc)
+            return None
+
+    def set_readiness_deadline(self, admin_id: int, deadline) -> bool:
+        try:
+            with self.get_connection() as conn:
+                with conn.cursor() as cursor:
+                    cursor.execute("""
+                        UPDATE groups SET readiness_deadline = %s, reminder_stage = 0
+                        WHERE group_id = %s AND admin_id = %s AND is_assigned = FALSE
+                    """, (deadline, self.single_game_id, admin_id))
+                    changed = cursor.rowcount > 0
+                    conn.commit()
+                    return changed
+        except psycopg.Error as exc:
+            logger.error("Could not set readiness deadline: %s", exc)
+            return False
+
+    def claim_due_reminder(self):
+        """Return (stage, deadline) once per stage, including across restarts."""
+        if self.single_game_id is None:
+            return None
+        try:
+            with self.get_connection() as conn:
+                with conn.cursor() as cursor:
+                    cursor.execute("""
+                        SELECT readiness_deadline, reminder_stage, is_assigned
+                        FROM groups WHERE group_id = %s FOR UPDATE
+                    """, (self.single_game_id,))
+                    row = cursor.fetchone()
+                    if not row or not row[0] or row[2]:
+                        return None
+                    deadline, current_stage, _ = row
+                    now = datetime.now(timezone.utc)
+                    stage = 2 if now >= deadline else 1 if now >= deadline - timedelta(days=1) else 0
+                    if stage <= current_stage:
+                        return None
+                    cursor.execute("UPDATE groups SET reminder_stage = %s WHERE group_id = %s",
+                                   (stage, self.single_game_id))
+                    conn.commit()
+                    return stage, deadline
+        except psycopg.Error as exc:
+            logger.error("Could not claim readiness reminder: %s", exc)
+            return None
+
     def set_nickname(self, group_id: int, user_id: int, nickname: str) -> bool:
         try:
             with self.get_connection() as conn:
@@ -465,20 +597,13 @@ class Database:
                     if len(participants) < 2:
                         return False
 
-                    # Create assignments (shuffle until valid)
-                    assigned = participants.copy()
-                    max_attempts = 100
-                    for _ in range(max_attempts):
-                        random.shuffle(assigned)
-                        # Check if anyone got themselves
-                        if all(participants[i] != assigned[i] for i in range(len(participants))):
-                            break
-                    else:
-                        # If we couldn't find valid assignment, use derangement algorithm
-                        assigned = self._derangement(participants)
+                    cursor.execute("SELECT user_a, user_b FROM excluded_pairs WHERE group_id = %s", (group_id,))
+                    assignments = make_assignments(participants, cursor.fetchall())
+                    if assignments is None:
+                        return False
 
                     # Save assignments
-                    for giver, receiver in zip(participants, assigned):
+                    for giver, receiver in assignments.items():
                         cursor.execute(
                             """
                             UPDATE participants
@@ -523,22 +648,6 @@ class Database:
         except psycopg.Error as exc:
             logger.error("Could not reset single game draw: %s", exc)
             return False
-
-    def _derangement(self, items: List[int]) -> List[int]:
-        """Create a derangement (permutation where no item is in its original position)"""
-        n = len(items)
-        result = items.copy()
-
-        for i in range(n - 1):
-            j = random.randint(i + 1, n - 1)
-            result[i], result[j] = result[j], result[i]
-
-        # Fix if last element is in original position
-        if result[-1] == items[-1]:
-            swap_idx = random.randint(0, n - 2)
-            result[-1], result[swap_idx] = result[swap_idx], result[-1]
-
-        return result
 
     def get_assignment(self, group_id: int, user_id: int) -> Optional[Tuple]:
         """Get the Secret Santa assignment for a user"""
