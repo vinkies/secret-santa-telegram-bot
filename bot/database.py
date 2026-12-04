@@ -146,6 +146,7 @@ class Database:
                         next_attempt_at TIMESTAMPTZ NOT NULL DEFAULT (CURRENT_TIMESTAMP + INTERVAL '60 seconds'),
                         telegram_message_id BIGINT,
                         reply_to_message_id BIGINT REFERENCES chat_messages(id),
+                        source_message_id BIGINT,
                         can_react BOOLEAN NOT NULL DEFAULT FALSE,
                         last_error TEXT,
                         created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -159,6 +160,13 @@ class Database:
                 cursor.execute("""
                     ALTER TABLE chat_messages ADD COLUMN IF NOT EXISTS
                     can_react BOOLEAN NOT NULL DEFAULT FALSE
+                """)
+                cursor.execute("""
+                    ALTER TABLE chat_messages ADD COLUMN IF NOT EXISTS source_message_id BIGINT
+                """)
+                cursor.execute("""
+                    UPDATE chat_messages SET can_react = FALSE
+                    WHERE kind = 'text' AND source_message_id IS NULL AND can_react = TRUE
                 """)
                 cursor.execute("""
                     CREATE INDEX IF NOT EXISTS chat_messages_delivery_idx
@@ -730,9 +738,12 @@ class Database:
             return False
 
     def queue_chat_message(self, group_id: int, sender_id: int, recipient_id: int,
-                           kind: str, body: str, language: str, reply_to_id=None):
+                           kind: str, body: str, language: str, reply_to_id=None,
+                           source_message_id=None):
         """Store a chat event before delivery, within the current draw."""
         if kind not in ("text", "reaction") or language not in ("ru", "en"):
+            return None
+        if kind == "reaction" and body != "❄️":
             return None
         pair_giver = recipient_id if kind == "text" else sender_id
         pair_recipient = sender_id if kind == "text" else recipient_id
@@ -799,16 +810,31 @@ class Database:
                     cursor.execute("""
                         INSERT INTO chat_messages
                             (group_id, sender_id, recipient_id, kind, body, language,
-                             draw_generation, created_at, reply_to_message_id, can_react)
-                        VALUES (%s, %s, %s, %s, %s, %s, %s, clock_timestamp(), %s, %s)
+                             draw_generation, created_at, reply_to_message_id, can_react,
+                             source_message_id)
+                        VALUES (%s, %s, %s, %s, %s, %s, %s, clock_timestamp(), %s, %s, %s)
                         RETURNING *
                     """, (group_id, sender_id, recipient_id, kind, body, language,
-                          state["draw_generation"], reply_to_id, kind == "text"))
+                          state["draw_generation"], reply_to_id,
+                          kind == "text" and source_message_id is not None,
+                          source_message_id))
                     message = cursor.fetchone()
                     conn.commit()
                     return message
         except psycopg.Error as exc:
             logger.error("Could not save chat message: %s", exc)
+            return None
+
+    def get_chat_source_message_id(self, message_id: int) -> Optional[int]:
+        try:
+            with self.get_connection() as conn:
+                with conn.cursor() as cursor:
+                    cursor.execute("SELECT source_message_id FROM chat_messages WHERE id = %s AND kind = 'text'",
+                                   (message_id,))
+                    row = cursor.fetchone()
+                    return row[0] if row else None
+        except psycopg.Error as exc:
+            logger.error("Could not read source chat message ID: %s", exc)
             return None
 
     def chat_message_is_current(self, message) -> bool:
