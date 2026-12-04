@@ -5,6 +5,7 @@ from psycopg_pool import ConnectionPool
 from typing import Optional, List, Tuple
 import random
 import logging
+import secrets
 
 logger = logging.getLogger(__name__)
 
@@ -53,6 +54,9 @@ class Database:
                         created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
                     )
                 """)
+                # Existing games receive a link when an admin first opens /invite.
+                cursor.execute("ALTER TABLE groups ADD COLUMN IF NOT EXISTS invite_token TEXT")
+                cursor.execute("CREATE UNIQUE INDEX IF NOT EXISTS groups_invite_token_idx ON groups (invite_token)")
 
                 # Participants table
                 cursor.execute("""
@@ -123,6 +127,81 @@ class Database:
             logger.error(f"Error getting group {group_id}: {e}")
             return None
 
+    def get_invite_token(self, group_id: int) -> Optional[str]:
+        """Return a stable, unguessable invite token for an existing game."""
+        try:
+            with self.get_connection() as conn:
+                with conn.cursor() as cursor:
+                    cursor.execute("SELECT invite_token FROM groups WHERE group_id = %s FOR UPDATE", (group_id,))
+                    row = cursor.fetchone()
+                    if not row:
+                        return None
+                    token = row[0]
+                    if not token:
+                        token = secrets.token_urlsafe(18)
+                        cursor.execute("UPDATE groups SET invite_token = %s WHERE group_id = %s", (token, group_id))
+                    conn.commit()
+                    return token
+        except psycopg.Error as e:
+            logger.error("Error creating invite token for group %s: %s", group_id, e)
+            return None
+
+    def rotate_invite_token(self, group_id: int) -> Optional[str]:
+        """Invalidate the old link and return a new one."""
+        try:
+            with self.get_connection() as conn:
+                with conn.cursor() as cursor:
+                    token = secrets.token_urlsafe(18)
+                    cursor.execute("UPDATE groups SET invite_token = %s WHERE group_id = %s RETURNING invite_token", (token, group_id))
+                    row = cursor.fetchone()
+                    conn.commit()
+                    return row[0] if row else None
+        except psycopg.Error as e:
+            logger.error("Error rotating invite token for group %s: %s", group_id, e)
+            return None
+
+    def join_by_token(self, token: str, user_id: int, username: Optional[str], first_name: Optional[str]) -> Tuple[str, Optional[int]]:
+        """Join atomically with the draw. Returns joined/already/closed/invalid/error."""
+        try:
+            with self.get_connection() as conn:
+                with conn.cursor() as cursor:
+                    cursor.execute("SELECT group_id, is_assigned FROM groups WHERE invite_token = %s FOR UPDATE", (token,))
+                    row = cursor.fetchone()
+                    if not row:
+                        return "invalid", None
+                    group_id, assigned = row
+                    cursor.execute("SELECT 1 FROM participants WHERE group_id = %s AND user_id = %s", (group_id, user_id))
+                    if cursor.fetchone():
+                        return "already", group_id
+                    if assigned:
+                        return "closed", group_id
+                    cursor.execute("""
+                        INSERT INTO participants (group_id, user_id, username, first_name)
+                        VALUES (%s, %s, %s, %s) ON CONFLICT (group_id, user_id) DO NOTHING
+                        RETURNING user_id
+                    """, (group_id, user_id, username, first_name))
+                    inserted = cursor.fetchone()
+                    conn.commit()
+                    return ("joined" if inserted else "already"), group_id
+        except psycopg.Error as e:
+            logger.error("Error joining by invite token: %s", e)
+            return "error", None
+
+    def get_participating_groups(self, user_id: int) -> List[Tuple]:
+        """List all games for the private menu, including games before the draw."""
+        try:
+            with self.get_connection() as conn:
+                with conn.cursor() as cursor:
+                    cursor.execute("""
+                        SELECT g.group_id, g.event_date, g.max_price, g.language, g.is_assigned, p.wish
+                        FROM participants p JOIN groups g ON g.group_id = p.group_id
+                        WHERE p.user_id = %s ORDER BY g.created_at DESC, g.group_id DESC
+                    """, (user_id,))
+                    return cursor.fetchall()
+        except psycopg.Error as e:
+            logger.error("Error listing games for user %s: %s", user_id, e)
+            return []
+
     def update_group_settings(self, group_id: int, event_date: Optional[str] = None, max_price: Optional[float] = None) -> bool:
         """Update group settings"""
         try:
@@ -151,6 +230,10 @@ class Database:
         try:
             with self.get_connection() as conn:
                 with conn.cursor() as cursor:
+                    cursor.execute("SELECT is_assigned FROM groups WHERE group_id = %s FOR UPDATE", (group_id,))
+                    row = cursor.fetchone()
+                    if not row or row[0]:
+                        return False
                     cursor.execute(
                         """
                         INSERT INTO participants (group_id, user_id, username, first_name)
@@ -188,6 +271,10 @@ class Database:
         try:
             with self.get_connection() as conn:
                 with conn.cursor() as cursor:
+                    cursor.execute("SELECT is_assigned FROM groups WHERE group_id = %s FOR UPDATE", (group_id,))
+                    state = cursor.fetchone()
+                    if not state or state[0]:
+                        return False
                     # Get all participants
                     cursor.execute(
                         "SELECT user_id FROM participants WHERE group_id = %s",

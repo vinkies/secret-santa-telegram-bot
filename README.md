@@ -6,7 +6,9 @@ A Telegram bot for organizing Secret Santa gift exchanges with your friends and 
 
 - Create Secret Santa groups in Telegram
 - Set event date and maximum gift price
-- Easy participant management via group invite links
+- Easy participant management via private bot invite links
+- Private bot invite links: participants can join without entering the group chat
+- Button menus for games, wishes, results, invitations, and the draw
 - Random Secret Santa assignment ensuring no one gets themselves
 - Private DM notifications with assignments
 - Admin-controlled assignment process
@@ -182,30 +184,36 @@ The PostgreSQL data is persisted in a Docker volume named `postgres-data`, ensur
 ### Setting Up a Secret Santa Group
 
 1. Add the bot to a Telegram group
-2. **(Optional)** Make the bot an admin with "Invite Users via Link" permission if you want automatic invite links
-3. An admin uses `/setup` to initialize Secret Santa
-4. The bot will provide an invite link (if it has permission) or instructions to invite manually
-5. Set the event date: `/setdate 2025-12-25`
-6. Set maximum gift price: `/setprice 50`
+2. An admin uses `/setup` to initialize Secret Santa
+3. Open `/menu` or `/invite` in the group and share the bot link
+4. Set the event date with `/setdate YYYY-MM-DD` and the gift budget with `/setprice AMOUNT`
+
+The invite link looks like `https://t.me/<bot_username>?start=join_<random_token>`. Each group has a stable, random link. An admin can replace it from the invite screen; the previous link then stops working. A person with the link can join the game, so share it only with intended participants.
 
 ### Joining as a Participant
 
-1. Join the group via the invite link
-2. Use `/join` command to participate in Secret Santa
-3. Check participants with `/participants`
-4. View group info with `/info`
+1. Open the bot link and press **Start**
+2. The bot enrolls you and opens your game card; you do not need to join the group chat
+3. Use **Wish** to write a private gift wish
+4. Use **My games** to switch between games
+
+The old `/join` group command also works. It gives participants a button to open the bot privately.
 
 ### Assigning Secret Santas
 
-1. Admin uses `/assign` when all participants have joined
-2. Click the "Assign Secret Santas" button
+1. Admin opens `/menu` in the group and taps **Draw** after everyone has joined
+2. Confirm the draw
 3. Each participant receives a private DM with their assignment
-4. Assignments include the person's name, username (if available), event date, and max price
+4. Participants can revisit the result and send an anonymous message using buttons in that game card
+
+The bot still supports `/assign` and the existing commands. In the new button menu, wishes and anonymous messages are scoped to the selected game.
 
 ## Commands
 
 **Group Commands:**
 - `/setup` - Initialize Secret Santa (admin only)
+- `/menu` - Open the group dashboard
+- `/invite` - Show the bot invite link (admin only)
 - `/setdate YYYY-MM-DD` - Set event date (admin only)
 - `/setprice <amount>` - Set max gift price (admin only)
 - `/join` - Join the Secret Santa
@@ -216,6 +224,8 @@ The PostgreSQL data is persisted in a Docker volume named `postgres-data`, ensur
 
 **Private Commands:**
 - `/start` - Get bot information
+- `/menu` - Open the private game menu
+- `/cancel` - Cancel a wish or message prompt
 - `/myassignment` - View your assignment (received after admin assigns)
 - `/chat <message>` - Send anonymous message to your Secret Santa
 
@@ -334,10 +344,11 @@ The bot uses PostgreSQL to store:
 - Wait for PostgreSQL health check to pass (10-20 seconds on first start)
 - Check logs: `docker compose logs -f db`
 
-### Can't export invite link
+### Can't create a bot invite link
 
-- Make the bot an admin with "Invite Users via Link" permission
-- Alternatively, share the group link manually or add friends directly
+- Run `/setup` in the group first
+- Run `/invite` as a group admin
+- Make sure the bot has a Telegram username
 - The group must be a regular group (not a channel)
 
 ### Participants don't receive DMs

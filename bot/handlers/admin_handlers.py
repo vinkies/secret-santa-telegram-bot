@@ -9,6 +9,7 @@ from telegram.constants import ParseMode
 
 from bot.utils import get_lang, db
 from bot.translations import get_text
+from bot.handlers.menu_handlers import group_panel, button, markup
 
 logger = logging.getLogger(__name__)
 
@@ -48,17 +49,8 @@ async def setup(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
             f"Admin: {user.id} (@{user.username or 'N/A'}, {user.first_name})"
         )
 
-        # Try to get invite link (requires bot to be admin with invite link permission)
-        try:
-            invite_link = await chat.export_invite_link()
-            message = get_text(lang, "setup_success_with_link", admin=escape_markdown(user.first_name), link=invite_link)
-            logger.info(f"Invite link generated for group {chat.id}: {invite_link}")
-        except Exception as e:
-            logger.warning(f"Could not export invite link for group {chat.id}: {e}")
-            message = get_text(lang, "setup_success_no_link", admin=escape_markdown(user.first_name))
-
-        message += get_text(lang, "setup_next_steps")
-        await update.message.reply_text(message, parse_mode=ParseMode.MARKDOWN)
+        # Invite through the bot, without requiring people to join the group chat.
+        await group_panel(update, context)
     else:
         logger.error(f"Failed to create Secret Santa group {chat.id}")
         await update.message.reply_text(get_text(lang, "setup_error"))
@@ -269,7 +261,13 @@ async def button_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
 
                         message += get_text(lang, "assignment_keep_secret")
 
-                        await context.bot.send_message(chat_id=user_id, text=message, parse_mode=ParseMode.MARKDOWN)
+                        await context.bot.send_message(
+                            chat_id=user_id, text=message, parse_mode=ParseMode.MARKDOWN,
+                            reply_markup=markup([
+                                [button(lang, "result_button", f"ui:result:{group_id}")],
+                                [button(lang, "message_button", f"ui:message:{group_id}")],
+                            ]),
+                        )
                         dm_sent_count += 1
 
                         logger.info(

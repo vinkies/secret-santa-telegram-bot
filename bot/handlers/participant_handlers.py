@@ -2,7 +2,7 @@
 Participant command handlers for Secret Santa Bot
 """
 import logging
-from telegram import Update
+from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup
 from telegram.ext import ContextTypes
 from telegram.constants import ParseMode
 
@@ -51,7 +51,20 @@ async def join(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
             f"Group: {chat.id} ({chat.title}) | "
             f"User: {user.id} (@{user.username or 'N/A'}, {user.first_name})"
         )
-        await update.message.reply_text(get_text(lang, "join_success", name=escape_markdown(user.first_name)))
+        token = db.get_invite_token(chat.id)
+        rows = None
+        if token:
+            bot_name = (await context.bot.get_me()).username
+            rows = InlineKeyboardMarkup([[
+                InlineKeyboardButton(
+                    "🎁 Открыть игру" if lang == "ru" else "🎁 Open game",
+                    url=f"https://t.me/{bot_name}?start=join_{token}",
+                )
+            ]])
+        await update.message.reply_text(
+            get_text(lang, "join_success", name=user.first_name),
+            reply_markup=rows,
+        )
     else:
         logger.info(
             f"Duplicate join attempt | "

@@ -1,55 +1,15 @@
-"""
-Base command handlers for Secret Santa Bot
-"""
+"""Help command for the button-based interface."""
 from telegram import Update
 from telegram.ext import ContextTypes
-from telegram.constants import ParseMode
 
-from bot.utils import get_lang
-from bot.translations import get_text
-
-
-def escape_markdown(text: str) -> str:
-    """Escape special Markdown characters to prevent parsing errors."""
-    if not text:
-        return text
-    # Escape Markdown special characters
-    special_chars = ['_', '*', '[', ']', '(', ')', '~', '`', '>', '#', '+', '-', '=', '|', '{', '}', '.', '!']
-    for char in special_chars:
-        text = text.replace(char, '\\' + char)
-    return text
-
-
-async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    """Send a message when the command /start is issued."""
-    user = update.effective_user
-    chat = update.effective_chat
-    lang = get_lang(chat.id)
-
-    if chat.type == "private":
-        await update.message.reply_text(
-            get_text(lang, "start_private", name=escape_markdown(user.first_name)),
-            parse_mode=ParseMode.MARKDOWN
-        )
-    else:
-        await update.message.reply_text(
-            get_text(lang, "start_group"),
-            parse_mode=ParseMode.MARKDOWN
-        )
+from bot.handlers.menu_handlers import button, private_lang, render, group_panel, t
 
 
 async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    """Send help message with instructions."""
-    chat = update.effective_chat
-    lang = get_lang(chat.id)
-
-    if chat.type == "private":
-        await update.message.reply_text(
-            get_text(lang, "help_private"),
-            parse_mode=ParseMode.MARKDOWN
-        )
+    """Show the short help card or the group menu."""
+    if update.effective_chat.type == "private":
+        context.user_data.pop("pending_input", None)
+        lang = private_lang(context)
+        await render(update, t(lang, "help"), [[button(lang, "back_button", "ui:home")]])
     else:
-        await update.message.reply_text(
-            get_text(lang, "help_group"),
-            parse_mode=ParseMode.MARKDOWN
-        )
+        await group_panel(update, context)

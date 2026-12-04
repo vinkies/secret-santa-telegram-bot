@@ -4,10 +4,11 @@ Main application entry point
 """
 import logging
 from telegram import Update
-from telegram.ext import Application, CommandHandler, CallbackQueryHandler, ContextTypes
+from telegram.ext import Application, CommandHandler, CallbackQueryHandler, ContextTypes, MessageHandler, filters
 
 from bot.config import get_bot_token
-from bot.handlers.base_handlers import start, help_command
+from bot.handlers.base_handlers import help_command
+from bot.handlers.menu_handlers import start, menu_command, invite_command, cancel_command, ui_callback, private_text
 from bot.handlers.admin_handlers import (
     setup,
     set_date,
@@ -66,6 +67,9 @@ def main():
     # Register command handlers
     application.add_handler(CommandHandler("start", start))
     application.add_handler(CommandHandler("help", help_command))
+    application.add_handler(CommandHandler("menu", menu_command))
+    application.add_handler(CommandHandler("invite", invite_command))
+    application.add_handler(CommandHandler("cancel", cancel_command))
     application.add_handler(CommandHandler("setup", setup))
     application.add_handler(CommandHandler("setdate", set_date))
     application.add_handler(CommandHandler("setprice", set_price))
@@ -77,7 +81,9 @@ def main():
     application.add_handler(CommandHandler("lang", lang_command))
     application.add_handler(CommandHandler("wish", wish))
     application.add_handler(CommandHandler("chat", chat_command))
-    application.add_handler(CallbackQueryHandler(button_callback))
+    application.add_handler(CallbackQueryHandler(ui_callback, pattern=r"^ui:"))
+    application.add_handler(CallbackQueryHandler(button_callback, pattern=r"^assign_"))
+    application.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, private_text))
 
     # Register error handler
     application.add_error_handler(error_handler)
