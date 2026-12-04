@@ -10,6 +10,12 @@ from datetime import datetime, timedelta, timezone
 from bot.matching import make_assignments
 
 logger = logging.getLogger(__name__)
+PLAYER_EMOJIS = (
+    "🦊", "🐼", "🐻", "🐨", "🐯", "🦁", "🐸", "🐙", "🦋", "🐝",
+    "🦄", "🐲", "🌟", "🍀", "🍓", "🍉", "🍒", "🥑", "🍪", "🌙",
+    "⚡", "🔥", "🎈", "🎀", "🪩", "🧸", "🎲", "🛸", "🚀", "🎻",
+    "🎸", "🪁", "🧩", "🦖", "🦕", "🦦", "🦉", "🐧", "🦔", "🐢",
+)
 
 
 class Database:
@@ -96,6 +102,24 @@ class Database:
                 # Previously enrolled participants remain ready after the migration.
                 cursor.execute("ALTER TABLE participants ADD COLUMN IF NOT EXISTS ready BOOLEAN NOT NULL DEFAULT TRUE")
                 cursor.execute("ALTER TABLE participants ADD COLUMN IF NOT EXISTS nickname TEXT")
+                cursor.execute("ALTER TABLE participants ADD COLUMN IF NOT EXISTS avatar_emoji TEXT")
+                cursor.execute("SELECT group_id, user_id, avatar_emoji FROM participants ORDER BY group_id, user_id")
+                existing = cursor.fetchall()
+                used_by_group = {}
+                for group_id, _, emoji in existing:
+                    if emoji:
+                        used_by_group.setdefault(group_id, set()).add(emoji)
+                for group_id, user_id, emoji in existing:
+                    used = used_by_group.setdefault(group_id, set())
+                    if emoji:
+                        continue
+                    choices = [item for item in PLAYER_EMOJIS if item not in used]
+                    emoji = secrets.choice(choices or PLAYER_EMOJIS)
+                    cursor.execute("""
+                        UPDATE participants SET avatar_emoji = %s
+                        WHERE group_id = %s AND user_id = %s
+                    """, (emoji, group_id, user_id))
+                    used.add(emoji)
                 cursor.execute("""
                     CREATE TABLE IF NOT EXISTS excluded_pairs (
                         group_id BIGINT NOT NULL REFERENCES groups(group_id) ON DELETE CASCADE,
@@ -108,6 +132,13 @@ class Database:
 
                 conn.commit()
                 logger.info("Database tables initialized")
+
+    @staticmethod
+    def pick_player_emoji(cursor, group_id: int) -> str:
+        cursor.execute("SELECT avatar_emoji FROM participants WHERE group_id = %s", (group_id,))
+        used = {row[0] for row in cursor.fetchall() if row[0]}
+        choices = [item for item in PLAYER_EMOJIS if item not in used]
+        return secrets.choice(choices or PLAYER_EMOJIS)
 
     def configure_single_game(self, admin_id: int) -> int:
         """Use the admin's oldest private game and retain entrants from old rooms."""
@@ -133,8 +164,8 @@ class Database:
                 cursor.execute("SELECT is_assigned FROM groups WHERE group_id = %s", (game_id,))
                 if not cursor.fetchone()[0]:
                     cursor.execute("""
-                        INSERT INTO participants (group_id, user_id, username, first_name, wish, nickname, ready)
-                        SELECT %s, p.user_id, p.username, p.first_name, p.wish, p.nickname, p.ready
+                        INSERT INTO participants (group_id, user_id, username, first_name, wish, nickname, ready, avatar_emoji)
+                        SELECT %s, p.user_id, p.username, p.first_name, p.wish, p.nickname, p.ready, p.avatar_emoji
                         FROM participants p JOIN groups g ON g.group_id = p.group_id
                         WHERE g.is_private_room = TRUE AND g.group_id <> %s AND g.is_assigned = FALSE
                         ON CONFLICT (group_id, user_id) DO NOTHING
@@ -168,9 +199,10 @@ class Database:
                     if row[0]:
                         return "closed"
                     cursor.execute("""
-                        INSERT INTO participants (group_id, user_id, username, first_name, ready)
-                        VALUES (%s, %s, %s, %s, FALSE)
-                    """, (game_id, user_id, username, first_name))
+                        INSERT INTO participants (group_id, user_id, username, first_name, ready, avatar_emoji)
+                        VALUES (%s, %s, %s, %s, FALSE, %s)
+                    """, (game_id, user_id, username, first_name,
+                          self.pick_player_emoji(cursor, game_id)))
                     conn.commit()
                     return "joined"
         except psycopg.Error as exc:
@@ -210,9 +242,10 @@ class Database:
                     """, (admin_id, title, token))
                     group_id = cursor.fetchone()[0]
                     cursor.execute("""
-                        INSERT INTO participants (group_id, user_id, username, first_name, ready)
-                        VALUES (%s, %s, %s, %s, FALSE)
-                    """, (group_id, admin_id, username, first_name))
+                        INSERT INTO participants (group_id, user_id, username, first_name, ready, avatar_emoji)
+                        VALUES (%s, %s, %s, %s, FALSE, %s)
+                    """, (group_id, admin_id, username, first_name,
+                          self.pick_player_emoji(cursor, group_id)))
                     conn.commit()
                     return group_id
         except psycopg.Error as e:
@@ -301,10 +334,11 @@ class Database:
                     if assigned:
                         return "closed", group_id
                     cursor.execute("""
-                        INSERT INTO participants (group_id, user_id, username, first_name, ready)
-                        VALUES (%s, %s, %s, %s, FALSE) ON CONFLICT (group_id, user_id) DO NOTHING
+                        INSERT INTO participants (group_id, user_id, username, first_name, ready, avatar_emoji)
+                        VALUES (%s, %s, %s, %s, FALSE, %s) ON CONFLICT (group_id, user_id) DO NOTHING
                         RETURNING user_id
-                    """, (group_id, user_id, username, first_name))
+                    """, (group_id, user_id, username, first_name,
+                          self.pick_player_emoji(cursor, group_id)))
                     inserted = cursor.fetchone()
                     conn.commit()
                     return ("joined" if inserted else "already"), group_id
@@ -319,7 +353,7 @@ class Database:
                 with conn.cursor() as cursor:
                     cursor.execute("""
                         SELECT g.group_id, g.event_date, g.max_price, g.language, g.is_assigned,
-                               p.wish, p.ready, p.nickname
+                               p.wish, p.ready, p.nickname, p.avatar_emoji
                         FROM participants p JOIN groups g ON g.group_id = p.group_id
                         WHERE p.user_id = %s ORDER BY g.created_at DESC, g.group_id DESC
                     """, (user_id,))
@@ -334,7 +368,7 @@ class Database:
             with self.get_connection() as conn:
                 with conn.cursor() as cursor:
                     cursor.execute("""
-                        SELECT user_id, username, first_name, nickname, ready
+                        SELECT user_id, username, first_name, nickname, ready, avatar_emoji
                         FROM participants WHERE group_id = %s
                         ORDER BY ready DESC, first_name, user_id
                     """, (group_id,))
@@ -548,11 +582,12 @@ class Database:
                         return False
                     cursor.execute(
                         """
-                        INSERT INTO participants (group_id, user_id, username, first_name)
-                        VALUES (%s, %s, %s, %s)
+                        INSERT INTO participants (group_id, user_id, username, first_name, avatar_emoji)
+                        VALUES (%s, %s, %s, %s, %s)
                         ON CONFLICT (group_id, user_id) DO NOTHING
                         """,
-                        (group_id, user_id, username, first_name)
+                        (group_id, user_id, username, first_name,
+                         self.pick_player_emoji(cursor, group_id))
                     )
                     conn.commit()
                     return cursor.rowcount > 0

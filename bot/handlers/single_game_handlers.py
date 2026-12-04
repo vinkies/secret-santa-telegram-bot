@@ -14,6 +14,7 @@ from bot.utils import db
 
 logger = logging.getLogger(__name__)
 MSK = timezone(timedelta(hours=3))
+REACTIONS = {"deer": "🦌", "tree": "🎄", "bottle": "🍾"}
 
 COPY = {
     "ru": {
@@ -35,13 +36,15 @@ COPY = {
         "date_prompt": "📅 Напишите дату в формате ГГГГ-ММ-ДД.",
         "price_prompt": "💰 Напишите бюджет подарка положительным числом.",
         "message_prompt": "💬 Напишите своему Санте (до 2000 символов). Он увидит ваше имя Telegram.",
-        "message_recipient_prompt": "🎁 Напишите получателю (до 2000 символов). Ваше имя ему не покажу.",
+        "message_recipient_disabled": "Санта может ответить получателю только кнопками 🦌 🎄 🍾 под его сообщением.",
         "wish_saved": "✅ Пожелание сохранено.",
         "nick_saved": "✅ Ник сохранён.",
         "date_saved": "✅ Дата сохранена.",
         "price_saved": "✅ Бюджет сохранён.",
         "message_sent": "✅ Сообщение Санте отправлено. Он видит, кто вы.",
-        "message_recipient_sent": "✅ Сообщение получателю отправлено анонимно.",
+        "reaction_sent": "Эмодзи отправлен.",
+        "reaction_unavailable": "Эта кнопка больше не действует: назначение изменилось или игра остановлена.",
+        "reaction_notice": "🎅 Ваш Тайный Санта ответил: {emoji}",
         "message_error": "Не удалось отправить сообщение. Попробуйте позже.",
         "wish_invalid": "Пожелание должно содержать от 1 до 1000 символов.",
         "nick_invalid": "Ник должен содержать от 1 до 40 символов.",
@@ -67,19 +70,18 @@ COPY = {
         "stop_error": "Не удалось остановить игру. Возможно, жеребьёвка уже отменена.",
         "stop_notice": "⏸ Админ отменил жеребьёвку. Старое назначение больше не действует. Дождитесь новой жеребьёвки.",
         "assignment_wait": "Результат появится после жеребьёвки.",
-        "assignment": "🎁 <b>Вы дарите подарок: {name}</b>\n\nTelegram: {telegram}\n📅 Дата: {date}\n💰 Бюджет: {price}\n📝 Пожелание: {wish}\n\n🤫 Не раскрывайте себя получателю.",
+        "assignment": "🎁 <b>Вы дарите подарок: {name}</b>\n\nTelegram: {telegram}\n📅 Дата: {date}\n💰 Бюджет: {price}\n📝 Пожелание: {wish}\n\n🤫 Не раскрывайте себя получателю. На его сообщения можно ответить только эмодзи.",
         "wish_notice": "📝 Ваш получатель изменил пожелание:\n\n{wish}",
         "message_notice": "💬 <b>Сообщение от получателя</b>\n👤 {person}\n\n{message}",
-        "message_recipient_notice": "🎅 <b>Сообщение от вашего Тайного Санты</b>\n\n{message}",
-        "help": "🎄 <b>Как играть</b>\n\n1. Откройте ссылку на бота и нажмите Start — вы сразу в игре.\n2. Напишите пожелание, если хотите, затем нажмите «Готово».\n3. Все видят список участников и готовность.\n4. Админ проводит жеребьёвку. После неё можно переписываться через бота: Санта видит получателя, а получатель не видит Санту.",
+        "help": "🎄 <b>Как играть</b>\n\n1. Откройте ссылку на бота и нажмите Start — вы сразу в игре.\n2. Напишите пожелание, если хотите, затем нажмите «Готово».\n3. Все видят список участников и готовность.\n4. Админ проводит жеребьёвку. После неё получатель может писать Санте, а Санта отвечает только кнопками 🦌 🎄 🍾 и остаётся анонимным.",
         "kb_wish": "Пожелание 🎁", "kb_ready": "Готово ✅", "kb_roster": "Участники 👥",
         "kb_result": "Кому дарю 🎅", "kb_santa": "Написать Санте 💬",
-        "kb_recipient": "Написать получателю 🎁", "kb_hint": "Кнопки игры — под полем ввода.",
+        "kb_hint": "Кнопки игры — под полем ввода.",
         "nick_button": "🎭 Изменить ник", "date_button": "📅 Дата", "price_button": "💰 Бюджет",
         "draw_button": "🎲 Жеребьёвка", "stop_button": "⏸ Остановить игру",
         "confirm_draw": "Да, провести", "confirm_stop": "Да, остановить",
         "cancel_button": "Отмена", "back_button": "‹ Назад", "result_button": "🎁 Мой результат",
-        "reply_santa": "💬 Ответить Санте", "reply_recipient": "🎁 Ответить получателю",
+        "reply_santa": "💬 Ответить Санте",
         "manage_button": "⚙️ Управление", "manage": "⚙️ <b>Управление игрой</b>\n\n📅 Дата: {date}\n💰 Бюджет: {price}\n⏰ Дедлайн готовности: {deadline}\n👥 Готовы: {ready}/{total}\n⏳ Ждём: {pending}\n🚫 Запрещённых пар: {exclusions}",
         "pending_names": "Ещё не готовы:",
         "deadline_button": "⏰ Дедлайн", "deadline_prompt": "Напишите дедлайн готовности в формате ДД.ММ.ГГГГ ЧЧ:ММ (МСК). Он запускает напоминания, но не закрывает вступление. Для удаления напишите «убрать».",
@@ -120,13 +122,15 @@ COPY = {
         "date_prompt": "📅 Send the date as YYYY-MM-DD.",
         "price_prompt": "💰 Send a positive gift budget.",
         "message_prompt": "💬 Message your Santa (up to 2000 characters). They will see your Telegram identity.",
-        "message_recipient_prompt": "🎁 Message your recipient (up to 2000 characters). Your identity will not be shown.",
+        "message_recipient_disabled": "Santa can reply to the recipient only with the 🦌 🎄 🍾 buttons below their message.",
         "wish_saved": "✅ Wish saved.",
         "nick_saved": "✅ Nickname saved.",
         "date_saved": "✅ Date saved.",
         "price_saved": "✅ Budget saved.",
         "message_sent": "✅ Message sent to Santa. They can see who you are.",
-        "message_recipient_sent": "✅ Message sent anonymously to your recipient.",
+        "reaction_sent": "Emoji sent.",
+        "reaction_unavailable": "This button no longer works: the assignment changed or the game stopped.",
+        "reaction_notice": "🎅 Your Secret Santa replied: {emoji}",
         "message_error": "Could not send the message. Please try again later.",
         "wish_invalid": "Wish must contain 1–1000 characters.",
         "nick_invalid": "Nickname must contain 1–40 characters.",
@@ -152,19 +156,18 @@ COPY = {
         "stop_error": "Could not stop the game. The draw may already be canceled.",
         "stop_notice": "⏸ The admin canceled the draw. Your old assignment is no longer valid. Wait for a new draw.",
         "assignment_wait": "Your result will appear after the draw.",
-        "assignment": "🎁 <b>Your recipient: {name}</b>\n\nTelegram: {telegram}\n📅 Date: {date}\n💰 Budget: {price}\n📝 Wish: {wish}\n\n🤫 Keep your identity secret from the recipient.",
+        "assignment": "🎁 <b>Your recipient: {name}</b>\n\nTelegram: {telegram}\n📅 Date: {date}\n💰 Budget: {price}\n📝 Wish: {wish}\n\n🤫 Keep your identity secret. You can reply to their messages only with emoji.",
         "wish_notice": "📝 Your recipient changed their wish:\n\n{wish}",
         "message_notice": "💬 <b>Message from your recipient</b>\n👤 {person}\n\n{message}",
-        "message_recipient_notice": "🎅 <b>Message from your Secret Santa</b>\n\n{message}",
-        "help": "🎄 <b>How to play</b>\n\n1. Open the bot link and tap Start to enter the game.\n2. Add an optional wish, then tap Done.\n3. Everyone can see players and readiness.\n4. The admin runs the draw. You can then message through the bot: Santa knows the recipient, but the recipient doesn't see Santa's identity.",
+        "help": "🎄 <b>How to play</b>\n\n1. Open the bot link and tap Start to enter the game.\n2. Add an optional wish, then tap Done.\n3. Everyone can see players and readiness.\n4. The admin runs the draw. The recipient can message Santa, who can reply only with 🦌 🎄 🍾 buttons and stays anonymous.",
         "kb_wish": "Gift wish 🎁", "kb_ready": "Done ✅", "kb_roster": "Players 👥",
         "kb_result": "My recipient 🎅", "kb_santa": "Message Santa 💬",
-        "kb_recipient": "Message recipient 🎁", "kb_hint": "Game buttons are below the message field.",
+        "kb_hint": "Game buttons are below the message field.",
         "nick_button": "🎭 Change nickname", "date_button": "📅 Date", "price_button": "💰 Budget",
         "draw_button": "🎲 Draw", "stop_button": "⏸ Stop game",
         "confirm_draw": "Yes, draw", "confirm_stop": "Yes, stop",
         "cancel_button": "Cancel", "back_button": "‹ Back", "result_button": "🎁 My result",
-        "reply_santa": "💬 Reply to Santa", "reply_recipient": "🎁 Reply to recipient",
+        "reply_santa": "💬 Reply to Santa",
         "manage_button": "⚙️ Manage", "manage": "⚙️ <b>Manage game</b>\n\n📅 Date: {date}\n💰 Budget: {price}\n⏰ Ready deadline: {deadline}\n👥 Ready: {ready}/{total}\n⏳ Waiting: {pending}\n🚫 Excluded pairs: {exclusions}",
         "pending_names": "Still pending:",
         "deadline_button": "⏰ Deadline", "deadline_prompt": "Send the ready deadline as DD.MM.YYYY HH:MM (Moscow time). It triggers reminders but does not close registration. Send ‘remove’ to clear it.",
@@ -234,7 +237,7 @@ async def sync_keyboard(update, context, game):
     if game[4] and game[6]:
         rows = [[t(context, "kb_wish"), t(context, "kb_roster")],
                 [t(context, "kb_result")],
-                [t(context, "kb_santa"), t(context, "kb_recipient")]]
+                [t(context, "kb_santa")]]
     elif game[6] or game[4]:
         rows = [[t(context, "kb_wish"), t(context, "kb_roster")]]
     else:
@@ -255,13 +258,14 @@ async def card(update, context, note=None):
     if not game:
         await update.effective_message.reply_text(t(context, "not_member"))
         return
-    _, date, price, _, assigned, wish, ready, nickname = game
+    _, date, price, _, assigned, wish, ready, nickname, emoji = game
     people = db.get_room_participants(game_id())
     params = dict(ready=sum(bool(p[4]) for p in people), total=len(people),
                   date=html.escape(date) if date else t(context, "not_set"),
                   price=f"{price:g}" if price else t(context, "not_set"),
                   wish=html.escape(wish[:160]) if wish else t(context, "not_set"),
-                  nickname=html.escape(nickname) if nickname else t(context, "not_set"))
+                  nickname=html.escape(f"{emoji} {nickname or update.effective_user.first_name or update.effective_user.id}")
+                  if emoji else html.escape(nickname) if nickname else t(context, "not_set"))
     key = "drawn" if assigned and ready else "ready" if ready else "pending"
     text = t(context, key, **params)
     if assigned and not ready:
@@ -364,15 +368,17 @@ async def cancel_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 
 def person_identity(person):
-    user_id, username, first_name, nickname, _ = person
+    user_id, username, first_name, nickname, _, emoji = person
     real = "@" + username if username else f"{first_name or user_id} · ID {user_id}"
-    return html.escape(nickname or first_name or real), html.escape(real)
+    display = (emoji + " " if emoji else "") + (nickname or first_name or real)
+    return html.escape(display), html.escape(real)
 
 
 def player_button_name(person):
-    user_id, username, first_name, nickname, _ = person
+    user_id, username, first_name, nickname, _, emoji = person
     name = nickname or first_name or str(user_id)
-    return (f"{name} (@{username})" if username else f"{name} (ID {user_id})")[:55]
+    return ((emoji + " " if emoji else "") +
+            (f"{name} (@{username})" if username else f"{name} (ID {user_id})"))[:55]
 
 
 async def excluded_pairs_panel(update, context, page=0, note=None):
@@ -497,8 +503,7 @@ async def result(update, context):
              date=html.escape(game[1]) if game[1] else t(context, "not_set"),
              price=f"{game[2]:g}" if game[2] else t(context, "not_set"),
              wish=html.escape(wish) if wish else t(context, "not_set"))
-    await render(update, text, [[button(context, "reply_recipient", "message_recipient")],
-                                [button(context, "back_button", "card")]])
+    await render(update, text, [[button(context, "back_button", "card")]])
 
 
 async def my_assignment(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -578,44 +583,64 @@ async def reminder_loop(application):
         await asyncio.sleep(60)
 
 
-async def relay(update, context, action, message):
+async def relay(update, context, message):
     game = member(update.effective_user.id)
     if not game or not game[4] or not game[6]:
         return "assignment_wait"
     if not 1 <= len(message) <= 2000:
         return "message_invalid"
-    if action == "message":
-        santa = db.get_secret_santa_for_user(game_id(), update.effective_user.id)
-        person = next((p for p in db.get_room_participants(game_id()) if p[0] == update.effective_user.id), None)
-        if not santa or not person:
-            return "message_error"
-        display, real = person_identity(person)
-        target = santa[0]
-        text = t(context, "message_notice", person=f"<b>{display}</b> · Telegram: {real}",
-                 message=html.escape(message))
-        reply_action, reply_key, success = "message_recipient", "reply_recipient", "message_sent"
-    else:
-        assignment = db.get_assignment(game_id(), update.effective_user.id)
-        if not assignment:
-            return "message_error"
-        target = assignment[0]
-        text = t(context, "message_recipient_notice", message=html.escape(message))
-        reply_action, reply_key, success = "message", "reply_santa", "message_recipient_sent"
+    santa = db.get_secret_santa_for_user(game_id(), update.effective_user.id)
+    person = next((p for p in db.get_room_participants(game_id()) if p[0] == update.effective_user.id), None)
+    if not santa or not person:
+        return "message_error"
+    display, real = person_identity(person)
+    text = t(context, "message_notice", person=f"<b>{display}</b> · Telegram: {real}",
+             message=html.escape(message))
+    sender_id = update.effective_user.id
+    rows = [[InlineKeyboardButton(emoji, callback_data=f"ui:react:{sender_id}:{key}")
+             for key, emoji in REACTIONS.items()]]
     try:
-        await context.bot.send_message(target, text, parse_mode=ParseMode.HTML,
-            reply_markup=InlineKeyboardMarkup([[button(context, reply_key, reply_action)]]))
+        await context.bot.send_message(santa[0], text, parse_mode=ParseMode.HTML,
+                                       reply_markup=InlineKeyboardMarkup(rows))
     except Exception as exc:
         logger.warning("Could not relay game message: %s", exc)
         return "message_error"
-    return success
+    return "message_sent"
+
+
+async def send_reaction(update, context, parts):
+    query = update.callback_query
+    try:
+        recipient_id = int(parts[2])
+        emoji = REACTIONS[parts[3]]
+        if len(parts) != 4:
+            raise ValueError
+    except (IndexError, ValueError, KeyError):
+        await query.answer(t(context, "reaction_unavailable"), show_alert=True)
+        return
+    game = member(update.effective_user.id)
+    assignment = db.get_assignment(game_id(), update.effective_user.id) if game and game[4] and game[6] else None
+    if not assignment or assignment[0] != recipient_id:
+        await query.answer(t(context, "reaction_unavailable"), show_alert=True)
+        return
+    try:
+        await context.bot.send_message(recipient_id, t(context, "reaction_notice", emoji=emoji))
+    except Exception as exc:
+        logger.warning("Could not send Santa reaction: %s", exc)
+        await query.answer(t(context, "message_error"), show_alert=True)
+        return
+    await query.answer(t(context, "reaction_sent"))
 
 
 async def prompt(update, context, action):
     game = member(update.effective_user.id)
+    if action == "message_recipient":
+        await card(update, context, t(context, "message_recipient_disabled"))
+        return
     if action in ("date", "price", "deadline") and not is_admin(update.effective_user.id):
         await card(update, context, t(context, "admin_only"))
         return
-    if action in ("message", "message_recipient") and not (game and game[4] and game[6]):
+    if action == "message" and not (game and game[4] and game[6]):
         await card(update, context, t(context, "assignment_wait"))
         return
     context.user_data["pending"] = action
@@ -675,8 +700,10 @@ async def handle_input(update, context, action, value):
         if not db.set_readiness_deadline(user_id, deadline):
             return "deadline_error"
         return t(context, "deadline_saved", deadline=format_deadline(deadline))
-    if action in ("message", "message_recipient"):
-        return await relay(update, context, action, value)
+    if action == "message":
+        return await relay(update, context, value)
+    if action == "message_recipient":
+        return "message_recipient_disabled"
     return "error"
 
 
@@ -684,7 +711,7 @@ async def apply_input(update, context, action, value):
     result = await handle_input(update, context, action, value)
     if result in ("wish_invalid", "nick_invalid", "date_invalid", "price_invalid", "deadline_invalid",
                   "deadline_error", "message_invalid", "save_error", "admin_only", "assignment_wait",
-                  "message_error", "error"):
+                  "message_error", "message_recipient_disabled", "error"):
         await update.effective_message.reply_text(t(context, result))
         return
     context.user_data.pop("pending", None)
@@ -744,10 +771,16 @@ async def stop(update, context, confirm=False):
 
 
 async def ui_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    await update.callback_query.answer()
     data = update.callback_query.data or ""
     parts = data.split(":")
     action = parts[1] if data.startswith("ui:") and len(parts) > 1 else "card"
+    if action == "react":
+        if not await open_game(update, context):
+            await update.callback_query.answer()
+            return
+        await send_reaction(update, context, parts)
+        return
+    await update.callback_query.answer()
     if not await open_game(update, context):
         return
     if action == "language":
@@ -812,7 +845,7 @@ async def private_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
     value = update.effective_message.text.strip()
     actions = {t(context, "kb_wish"): "wish", t(context, "kb_ready"): "ready",
                t(context, "kb_roster"): "roster", t(context, "kb_result"): "result",
-               t(context, "kb_santa"): "message", t(context, "kb_recipient"): "message_recipient",
+               t(context, "kb_santa"): "message",
                "Создать комнату 🛠️": "card", "Войти в комнату 🚪": "card",
                "Мои комнаты 🎁": "card", "Кто в комнате 👥": "roster",
                "Ссылка на комнату 🔗": "card", "Мой ник 🎭": "nick"}
