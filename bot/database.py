@@ -12,6 +12,7 @@ logger = logging.getLogger(__name__)
 
 class Database:
     def __init__(self):
+        self.single_game_id = None
         # Get database connection parameters from environment
         self.db_url = os.getenv(
             "DATABASE_URL",
@@ -94,6 +95,74 @@ class Database:
 
                 conn.commit()
                 logger.info("Database tables initialized")
+
+    def configure_single_game(self, admin_id: int) -> int:
+        """Use the admin's oldest private game and retain entrants from old rooms."""
+        with self.get_connection() as conn:
+            with conn.cursor() as cursor:
+                cursor.execute("""
+                    SELECT group_id FROM groups
+                    WHERE is_private_room = TRUE AND admin_id = %s
+                    ORDER BY created_at, group_id LIMIT 1 FOR UPDATE
+                """, (admin_id,))
+                row = cursor.fetchone()
+                if row:
+                    game_id = row[0]
+                    cursor.execute("UPDATE groups SET title = %s WHERE group_id = %s",
+                                   ("Тайный Санта", game_id))
+                else:
+                    cursor.execute("""
+                        INSERT INTO groups (group_id, admin_id, title, is_private_room)
+                        VALUES (nextval('secret_santa_room_id_seq'), %s, %s, TRUE)
+                        RETURNING group_id
+                    """, (admin_id, "Тайный Санта"))
+                    game_id = cursor.fetchone()[0]
+                cursor.execute("SELECT is_assigned FROM groups WHERE group_id = %s", (game_id,))
+                if not cursor.fetchone()[0]:
+                    cursor.execute("""
+                        INSERT INTO participants (group_id, user_id, username, first_name, wish, nickname, ready)
+                        SELECT %s, p.user_id, p.username, p.first_name, p.wish, p.nickname, p.ready
+                        FROM participants p JOIN groups g ON g.group_id = p.group_id
+                        WHERE g.is_private_room = TRUE AND g.group_id <> %s AND g.is_assigned = FALSE
+                        ON CONFLICT (group_id, user_id) DO NOTHING
+                    """, (game_id, game_id))
+                conn.commit()
+        self.single_game_id = game_id
+        logger.info("Single game configured: %s", game_id)
+        return game_id
+
+    def join_single_game(self, user_id: int, username: Optional[str], first_name: Optional[str]) -> str:
+        """Register a bot visitor as pending until they press Done."""
+        game_id = self.single_game_id
+        if game_id is None:
+            return "error"
+        try:
+            with self.get_connection() as conn:
+                with conn.cursor() as cursor:
+                    cursor.execute("SELECT is_assigned FROM groups WHERE group_id = %s FOR UPDATE", (game_id,))
+                    row = cursor.fetchone()
+                    if not row:
+                        return "error"
+                    cursor.execute("SELECT 1 FROM participants WHERE group_id = %s AND user_id = %s",
+                                   (game_id, user_id))
+                    if cursor.fetchone():
+                        cursor.execute("""
+                            UPDATE participants SET username = %s, first_name = %s
+                            WHERE group_id = %s AND user_id = %s
+                        """, (username, first_name, game_id, user_id))
+                        conn.commit()
+                        return "already"
+                    if row[0]:
+                        return "closed"
+                    cursor.execute("""
+                        INSERT INTO participants (group_id, user_id, username, first_name, ready)
+                        VALUES (%s, %s, %s, %s, FALSE)
+                    """, (game_id, user_id, username, first_name))
+                    conn.commit()
+                    return "joined"
+        except psycopg.Error as exc:
+            logger.error("Could not register participant in single game: %s", exc)
+            return "error"
 
     def create_group(self, group_id: int, admin_id: int) -> bool:
         """Create a new Secret Santa group"""
@@ -430,6 +499,29 @@ class Database:
                     return True
         except psycopg.Error as e:
             logger.error(f"Error assigning secret santas for group {group_id}: {e}")
+            return False
+
+    def reset_single_game_draw(self, admin_id: int) -> bool:
+        """Cancel assignments while keeping participants, readiness and wishes."""
+        game_id = self.single_game_id
+        if game_id is None:
+            return False
+        try:
+            with self.get_connection() as conn:
+                with conn.cursor() as cursor:
+                    cursor.execute("""
+                        SELECT admin_id, is_assigned FROM groups
+                        WHERE group_id = %s FOR UPDATE
+                    """, (game_id,))
+                    row = cursor.fetchone()
+                    if not row or row[0] != admin_id or not row[1]:
+                        return False
+                    cursor.execute("UPDATE participants SET assigned_to = NULL WHERE group_id = %s", (game_id,))
+                    cursor.execute("UPDATE groups SET is_assigned = FALSE WHERE group_id = %s", (game_id,))
+                    conn.commit()
+                    return True
+        except psycopg.Error as exc:
+            logger.error("Could not reset single game draw: %s", exc)
             return False
 
     def _derangement(self, items: List[int]) -> List[int]:

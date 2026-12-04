@@ -6,24 +6,13 @@ import logging
 from telegram import Update
 from telegram.ext import Application, CommandHandler, CallbackQueryHandler, ContextTypes, MessageHandler, filters
 
-from bot.config import get_bot_token
-from bot.handlers.base_handlers import help_command
-from bot.handlers.menu_handlers import start, menu_command, invite_command, cancel_command, ui_callback, private_text
-from bot.handlers.admin_handlers import (
-    setup,
-    set_date,
-    set_price,
-    assign,
-    button_callback,
-    lang_command,
-)
-from bot.handlers.participant_handlers import (
-    join,
-    participants,
-    info,
-    my_assignment,
-    chat_command,
-    wish,
+from bot.config import get_bot_token, get_bot_admin_id
+from bot.utils import db
+from bot.handlers.single_game_handlers import (
+    start, help_command, menu_command, invite_command, cancel_command,
+    setup, set_date, set_price, assign, lang_command, join,
+    participants, info, my_assignment, chat_command, wish,
+    ui_callback, private_text,
 )
 
 # Enable logging
@@ -46,7 +35,7 @@ async def error_handler(update: object, context: ContextTypes.DEFAULT_TYPE) -> N
     if isinstance(update, Update) and update.effective_message:
         try:
             await update.effective_message.reply_text(
-                "❌ An error occurred while processing your request. Please try again later."
+                "❌ Произошла ошибка. Попробуйте позже."
             )
         except Exception:
             # If we can't send a message, just log it
@@ -57,6 +46,7 @@ def main():
     """Start the bot."""
     try:
         token = get_bot_token()
+        db.configure_single_game(get_bot_admin_id())
     except ValueError as e:
         logger.error(str(e))
         return
@@ -81,8 +71,7 @@ def main():
     application.add_handler(CommandHandler("lang", lang_command))
     application.add_handler(CommandHandler("wish", wish))
     application.add_handler(CommandHandler("chat", chat_command))
-    application.add_handler(CallbackQueryHandler(ui_callback, pattern=r"^ui:"))
-    application.add_handler(CallbackQueryHandler(button_callback, pattern=r"^assign_"))
+    application.add_handler(CallbackQueryHandler(ui_callback, pattern=r"^(ui:|assign_)"))
     application.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, private_text))
 
     # Register error handler
