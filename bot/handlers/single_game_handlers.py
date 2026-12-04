@@ -36,7 +36,7 @@ COPY = {
         "nick_prompt": "🎭 Напишите ник (до 40 символов). В списке рядом с ним будет ваше имя Telegram.",
         "date_prompt": "📅 Напишите дату в формате ГГГГ-ММ-ДД.",
         "price_prompt": "💰 Напишите бюджет подарка положительным числом.",
-        "message_prompt": "💬 Напишите своему Санте (до 2000 символов). Он увидит ваше имя Telegram.",
+        "message_prompt": "💬 Напишите своему Санте (до 2000 символов). Он увидит ваше имя Telegram. Отправлять можно раз в 10 секунд.",
         "message_recipient_disabled": "Санта может отправить получателю только 🦌 🎄 🍾 — под его сообщением или в разделе «Кому дарю».",
         "wish_saved": "✅ Пожелание сохранено.",
         "nick_saved": "✅ Ник сохранён.",
@@ -44,14 +44,17 @@ COPY = {
         "price_saved": "✅ Бюджет сохранён.",
         "message_sent": "✅ Сообщение Санте отправлено. Он видит, кто вы.",
         "message_queued": "⏳ Сообщение сохранено. Связь с Telegram прервалась; бот повторит доставку автоматически.",
+        "chat_cooldown": "⏳ Сообщение или эмодзи можно отправлять раз в 10 секунд. Подождите ещё {seconds} с.",
         "message_delivered_later": "✅ Ваше сообщение доставлено Санте после повторной попытки.",
         "message_failed_later": "❌ Не удалось доставить ваше сообщение Санте. Отправьте его ещё раз позже.",
         "reaction_sent": "Эмодзи отправлен.",
         "reaction_queued": "Эмодзи сохранён. Бот повторит отправку автоматически.",
+        "reaction_already": "На это сообщение вы уже ответили эмодзи.",
+        "reaction_no_message": "Нет сообщений получателя без ответа.",
         "reaction_delivered_later": "✅ Эмодзи доставлен получателю после повторной попытки.",
         "reaction_failed_later": "❌ Эмодзи не удалось доставить получателю.",
         "reaction_unavailable": "Эта кнопка больше не действует: назначение изменилось или игра остановлена.",
-        "reaction_notice": "🎅 Ваш Тайный Санта ответил: {emoji}",
+        "reaction_notice": "🎅 Ваш Тайный Санта ответил на сообщение: {emoji}",
         "message_error": "Не удалось отправить сообщение. Попробуйте позже.",
         "wish_invalid": "Пожелание должно содержать от 1 до 1000 символов.",
         "nick_invalid": "Ник должен содержать от 1 до 40 символов.",
@@ -77,7 +80,7 @@ COPY = {
         "stop_error": "Не удалось остановить игру. Возможно, жеребьёвка уже отменена.",
         "stop_notice": "⏸ Админ отменил жеребьёвку. Старое назначение больше не действует. Дождитесь новой жеребьёвки.",
         "assignment_wait": "Результат появится после жеребьёвки.",
-        "assignment": "🎁 <b>Вы дарите подарок: {name}</b>\n\nTelegram: {telegram}\n📅 Дата: {date}\n💰 Бюджет: {price}\n📝 Пожелание: {wish}\n\n🤫 Не раскрывайте себя получателю. Отправить ему можно только эмодзи кнопками ниже.",
+        "assignment": "🎁 <b>Вы дарите подарок: {name}</b>\n\nTelegram: {telegram}\n📅 Дата: {date}\n💰 Бюджет: {price}\n📝 Пожелание: {wish}\n\n🤫 Не раскрывайте себя получателю. На каждое его сообщение можно ответить одним эмодзи кнопками ниже.",
         "wish_notice": "📝 Ваш получатель изменил пожелание:\n\n{wish}",
         "message_notice": "💬 <b>Сообщение от получателя</b>\n👤 {person}\n\n{message}",
         "help": "🎄 <b>Как играть</b>\n\n1. Откройте ссылку на бота и нажмите Start — вы сразу в игре.\n2. Напишите пожелание, если хотите, затем нажмите «Готово».\n3. Все видят список участников и готовность.\n4. Админ проводит жеребьёвку. После неё получатель может писать Санте, а Санта отвечает только кнопками 🦌 🎄 🍾 и остаётся анонимным.",
@@ -128,7 +131,7 @@ COPY = {
         "nick_prompt": "🎭 Send a nickname (up to 40 characters). Your Telegram identity will appear beside it.",
         "date_prompt": "📅 Send the date as YYYY-MM-DD.",
         "price_prompt": "💰 Send a positive gift budget.",
-        "message_prompt": "💬 Message your Santa (up to 2000 characters). They will see your Telegram identity.",
+        "message_prompt": "💬 Message your Santa (up to 2000 characters). They will see your Telegram identity. You can send once every 10 seconds.",
         "message_recipient_disabled": "Santa can send only 🦌 🎄 🍾 to the recipient, from their message or My recipient.",
         "wish_saved": "✅ Wish saved.",
         "nick_saved": "✅ Nickname saved.",
@@ -136,14 +139,17 @@ COPY = {
         "price_saved": "✅ Budget saved.",
         "message_sent": "✅ Message sent to Santa. They can see who you are.",
         "message_queued": "⏳ Message saved. Telegram connection was lost; the bot will retry delivery automatically.",
+        "chat_cooldown": "⏳ You can send one message or emoji every 10 seconds. Wait {seconds} more seconds.",
         "message_delivered_later": "✅ Your message reached Santa after a retry.",
         "message_failed_later": "❌ Your message could not reach Santa. Please send it again later.",
         "reaction_sent": "Emoji sent.",
         "reaction_queued": "Emoji saved. The bot will retry delivery automatically.",
+        "reaction_already": "You already replied to this message with an emoji.",
+        "reaction_no_message": "No unanswered messages from your recipient.",
         "reaction_delivered_later": "✅ Emoji delivered to your recipient after a retry.",
         "reaction_failed_later": "❌ The emoji could not be delivered to your recipient.",
         "reaction_unavailable": "This button no longer works: the assignment changed or the game stopped.",
-        "reaction_notice": "🎅 Your Secret Santa replied: {emoji}",
+        "reaction_notice": "🎅 Your Secret Santa replied to your message: {emoji}",
         "message_error": "Could not send the message. Please try again later.",
         "wish_invalid": "Wish must contain 1–1000 characters.",
         "nick_invalid": "Nickname must contain 1–40 characters.",
@@ -169,7 +175,7 @@ COPY = {
         "stop_error": "Could not stop the game. The draw may already be canceled.",
         "stop_notice": "⏸ The admin canceled the draw. Your old assignment is no longer valid. Wait for a new draw.",
         "assignment_wait": "Your result will appear after the draw.",
-        "assignment": "🎁 <b>Your recipient: {name}</b>\n\nTelegram: {telegram}\n📅 Date: {date}\n💰 Budget: {price}\n📝 Wish: {wish}\n\n🤫 Keep your identity secret. You can send only emoji using the buttons below.",
+        "assignment": "🎁 <b>Your recipient: {name}</b>\n\nTelegram: {telegram}\n📅 Date: {date}\n💰 Budget: {price}\n📝 Wish: {wish}\n\n🤫 Keep your identity secret. You can reply once to each message with an emoji using the buttons below.",
         "wish_notice": "📝 Your recipient changed their wish:\n\n{wish}",
         "message_notice": "💬 <b>Message from your recipient</b>\n👤 {person}\n\n{message}",
         "help": "🎄 <b>How to play</b>\n\n1. Open the bot link and tap Start to enter the game.\n2. Add an optional wish, then tap Done.\n3. Everyone can see players and readiness.\n4. The admin runs the draw. The recipient can message Santa, who can reply only with 🦌 🎄 🍾 buttons and stays anonymous.",
@@ -523,7 +529,7 @@ async def result(update, context):
              date=html.escape(game[1]) if game[1] else t(context, "not_set"),
              price=f"{game[2]:g}" if game[2] else t(context, "not_set"),
              wish=html.escape(wish) if wish else t(context, "not_set"))
-    reaction_buttons = [InlineKeyboardButton(emoji, callback_data=f"ui:react:{recipient_id}:{key}")
+    reaction_buttons = [InlineKeyboardButton(emoji, callback_data=f"ui:react_latest:{recipient_id}:{key}")
                         for key, emoji in REACTIONS.items()]
     await render(update, text, [reaction_buttons, [button(context, "back_button", "card")]])
 
@@ -616,7 +622,7 @@ def chat_delivery_payload(message):
     display, real = person_identity(person)
     text = copy["message_notice"].format(
         person=f"<b>{display}</b> · Telegram: {real}", message=html.escape(message["body"]))
-    rows = [[InlineKeyboardButton(emoji, callback_data=f"ui:react:{message['sender_id']}:{key}")
+    rows = [[InlineKeyboardButton(emoji, callback_data=f"ui:react:{message['sender_id']}:{message['id']}:{key}")
              for key, emoji in REACTIONS.items()]]
     return text, ParseMode.HTML, InlineKeyboardMarkup(rows)
 
@@ -691,6 +697,8 @@ async def relay(update, context, message):
                                    "text", message, lang(context))
     if not queued:
         return "message_error"
+    if "rate_limited" in queued:
+        return "chat_cooldown", queued["rate_limited"]
     status = await deliver_chat_message(context.bot, queued)
     return "message_sent" if status == "sent" else "message_queued" if status == "queued" else "message_error"
 
@@ -699,9 +707,15 @@ async def send_reaction(update, context, parts):
     query = update.callback_query
     try:
         recipient_id = int(parts[2])
-        emoji = REACTIONS[parts[3]]
-        if len(parts) != 4:
+        if parts[1] == "react_latest" and len(parts) == 4:
+            reply_to_id = None
+            key = parts[3]
+        elif parts[1] == "react" and len(parts) == 5:
+            reply_to_id = int(parts[3])
+            key = parts[4]
+        else:
             raise ValueError
+        emoji = REACTIONS[key]
     except (IndexError, ValueError, KeyError):
         await query.answer(t(context, "reaction_unavailable"), show_alert=True)
         return
@@ -711,9 +725,18 @@ async def send_reaction(update, context, parts):
         await query.answer(t(context, "reaction_unavailable"), show_alert=True)
         return
     queued = db.queue_chat_message(game_id(), update.effective_user.id, recipient_id,
-                                   "reaction", emoji, lang(context))
+                                   "reaction", emoji, lang(context), reply_to_id=reply_to_id)
     if not queued:
         await query.answer(t(context, "reaction_unavailable"), show_alert=True)
+        return
+    if "already_reacted" in queued:
+        await query.answer(t(context, "reaction_already"), show_alert=True)
+        return
+    if "no_unanswered" in queued:
+        await query.answer(t(context, "reaction_no_message"), show_alert=True)
+        return
+    if "rate_limited" in queued:
+        await query.answer(t(context, "chat_cooldown", seconds=queued["rate_limited"]), show_alert=True)
         return
     status = await deliver_chat_message(context.bot, queued)
     if status == "failed":
@@ -799,6 +822,9 @@ async def handle_input(update, context, action, value):
 
 async def apply_input(update, context, action, value):
     result = await handle_input(update, context, action, value)
+    if isinstance(result, tuple) and result[0] == "chat_cooldown":
+        await update.effective_message.reply_text(t(context, "chat_cooldown", seconds=result[1]))
+        return
     if result in ("wish_invalid", "nick_invalid", "date_invalid", "price_invalid", "deadline_invalid",
                   "deadline_error", "message_invalid", "save_error", "admin_only", "assignment_wait",
                   "message_error", "message_recipient_disabled", "error"):
@@ -864,7 +890,7 @@ async def ui_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     data = update.callback_query.data or ""
     parts = data.split(":")
     action = parts[1] if data.startswith("ui:") and len(parts) > 1 else "card"
-    if action == "react":
+    if action in ("react", "react_latest"):
         if not await open_game(update, context):
             await update.callback_query.answer()
             return

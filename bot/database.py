@@ -145,15 +145,34 @@ class Database:
                         attempts INTEGER NOT NULL DEFAULT 0,
                         next_attempt_at TIMESTAMPTZ NOT NULL DEFAULT (CURRENT_TIMESTAMP + INTERVAL '60 seconds'),
                         telegram_message_id BIGINT,
+                        reply_to_message_id BIGINT REFERENCES chat_messages(id),
+                        can_react BOOLEAN NOT NULL DEFAULT FALSE,
                         last_error TEXT,
                         created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
                         sent_at TIMESTAMPTZ
                     )
                 """)
                 cursor.execute("""
+                    ALTER TABLE chat_messages ADD COLUMN IF NOT EXISTS
+                    reply_to_message_id BIGINT REFERENCES chat_messages(id)
+                """)
+                cursor.execute("""
+                    ALTER TABLE chat_messages ADD COLUMN IF NOT EXISTS
+                    can_react BOOLEAN NOT NULL DEFAULT FALSE
+                """)
+                cursor.execute("""
                     CREATE INDEX IF NOT EXISTS chat_messages_delivery_idx
                     ON chat_messages (next_attempt_at, id)
                     WHERE status IN ('pending', 'sending')
+                """)
+                cursor.execute("""
+                    CREATE INDEX IF NOT EXISTS chat_messages_sender_time_idx
+                    ON chat_messages (group_id, sender_id, created_at DESC)
+                """)
+                cursor.execute("""
+                    CREATE UNIQUE INDEX IF NOT EXISTS chat_messages_one_reaction_idx
+                    ON chat_messages (reply_to_message_id)
+                    WHERE kind = 'reaction' AND reply_to_message_id IS NOT NULL
                 """)
 
                 conn.commit()
@@ -711,7 +730,7 @@ class Database:
             return False
 
     def queue_chat_message(self, group_id: int, sender_id: int, recipient_id: int,
-                           kind: str, body: str, language: str):
+                           kind: str, body: str, language: str, reply_to_id=None):
         """Store a chat event before delivery, within the current draw."""
         if kind not in ("text", "reaction") or language not in ("ru", "en"):
             return None
@@ -733,13 +752,58 @@ class Database:
                     """, (group_id, pair_giver, pair_recipient))
                     if not cursor.fetchone():
                         return None
+                    if kind == "reaction":
+                        if reply_to_id is None:
+                            cursor.execute("""
+                                SELECT t.id FROM chat_messages t
+                                WHERE t.group_id = %s AND t.sender_id = %s AND t.recipient_id = %s
+                                  AND t.kind = 'text' AND t.status = 'sent' AND t.can_react = TRUE
+                                  AND t.draw_generation = %s
+                                  AND NOT EXISTS (
+                                      SELECT 1 FROM chat_messages r
+                                      WHERE r.kind = 'reaction' AND r.reply_to_message_id = t.id
+                                  )
+                                ORDER BY t.id DESC LIMIT 1
+                            """, (group_id, recipient_id, sender_id, state["draw_generation"]))
+                            reply = cursor.fetchone()
+                            if not reply:
+                                return {"no_unanswered": True}
+                            reply_to_id = reply["id"]
+                        else:
+                            cursor.execute("""
+                                SELECT id FROM chat_messages
+                                WHERE id = %s AND group_id = %s AND sender_id = %s
+                                  AND recipient_id = %s AND kind = 'text' AND status = 'sent'
+                                  AND can_react = TRUE
+                                  AND draw_generation = %s
+                            """, (reply_to_id, group_id, recipient_id, sender_id,
+                                  state["draw_generation"]))
+                            if not cursor.fetchone():
+                                return {"no_unanswered": True}
+                            cursor.execute("""
+                                SELECT 1 FROM chat_messages
+                                WHERE kind = 'reaction' AND reply_to_message_id = %s
+                            """, (reply_to_id,))
+                            if cursor.fetchone():
+                                return {"already_reacted": True}
+                    cursor.execute("""
+                        SELECT GREATEST(0, CEIL(EXTRACT(EPOCH FROM
+                            (created_at + INTERVAL '10 seconds' - clock_timestamp()))))::INTEGER AS wait_seconds
+                        FROM chat_messages
+                        WHERE group_id = %s AND sender_id = %s
+                        ORDER BY created_at DESC LIMIT 1
+                    """, (group_id, sender_id))
+                    last = cursor.fetchone()
+                    if last and last["wait_seconds"] > 0:
+                        return {"rate_limited": last["wait_seconds"]}
                     cursor.execute("""
                         INSERT INTO chat_messages
-                            (group_id, sender_id, recipient_id, kind, body, language, draw_generation)
-                        VALUES (%s, %s, %s, %s, %s, %s, %s)
+                            (group_id, sender_id, recipient_id, kind, body, language,
+                             draw_generation, created_at, reply_to_message_id, can_react)
+                        VALUES (%s, %s, %s, %s, %s, %s, %s, clock_timestamp(), %s, %s)
                         RETURNING *
                     """, (group_id, sender_id, recipient_id, kind, body, language,
-                          state["draw_generation"]))
+                          state["draw_generation"], reply_to_id, kind == "text"))
                     message = cursor.fetchone()
                     conn.commit()
                     return message
