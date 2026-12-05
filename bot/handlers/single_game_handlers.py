@@ -113,7 +113,8 @@ COPY = {
         "remind_due": "⏰ Дедлайн готовности наступил. Вы всё ещё не готовы. Админ видит ваш статус; вступление пока открыто.",
         "admin_deadline_summary": "⏰ Дедлайн готовности наступил. Ещё не готовы ({count}):\n{people}",
         "prev_button": "‹ Назад", "next_button": "Далее ›",
-        "oracle_button": "🔮 Оракул", "oracle_closed": "Оракул откроется после жеребьёвки для готовых игроков.",
+        "oracle_button": "🔮 Оракул", "oracle_closed": "🔮 <b>Оракул</b>\n\nСтавки откроются после жеребьёвки. Чтобы участвовать, нажмите «Готово» до её начала.",
+        "oracle_not_ready": "🔮 <b>Оракул</b>\n\nВы не успели нажать «Готово» до жеребьёвки. В этом раунде ставки недоступны.",
         "oracle_title": "🔮 <b>Оракул</b>\n\nУгадайте, кто ваш Тайный Санта. У вас виртуальные $100: поставьте любую часть суммы на одного или нескольких игроков. Ставки видите только вы.\n\n💵 Поставлено: ${spent}\n💰 Осталось: ${free}\n\nВерная ставка умножается на {multiplier}. Неиспользованные деньги сохраняются. Менять ставки можно до открытия итогов админом.",
         "oracle_candidate": "{name} · ${amount}",
         "oracle_bet_prompt": "🔮 <b>Ставка на {name}</b>\n\nСейчас: ${current}. Доступно для этой ставки: ${maximum}.\nОтправьте сумму от 0 до {maximum} (не больше двух знаков после запятой). 0 удаляет ставку.",
@@ -224,7 +225,8 @@ COPY = {
         "remind_due": "⏰ The ready deadline has passed and you're still not ready. The admin can see your status; registration is still open.",
         "admin_deadline_summary": "⏰ Ready deadline reached. Still waiting for {count}:\n{people}",
         "prev_button": "‹ Previous", "next_button": "Next ›",
-        "oracle_button": "🔮 Oracle", "oracle_closed": "Oracle opens for ready players after the draw.",
+        "oracle_button": "🔮 Oracle", "oracle_closed": "🔮 <b>Oracle</b>\n\nBetting opens after the draw. Tap Done before the draw to take part.",
+        "oracle_not_ready": "🔮 <b>Oracle</b>\n\nYou did not tap Done before the draw. Betting is unavailable in this round.",
         "oracle_title": "🔮 <b>Oracle</b>\n\nGuess who your Secret Santa is. You have virtual $100 to split among one or more players. Only you can see your bets.\n\n💵 Staked: ${spent}\n💰 Available: ${free}\n\nA correct bet pays {multiplier}×. Unspent money stays in your balance. You can change bets until the admin reveals the results.",
         "oracle_candidate": "{name} · ${amount}",
         "oracle_bet_prompt": "🔮 <b>Bet on {name}</b>\n\nCurrent: ${current}. Available for this bet: ${maximum}.\nSend an amount from 0 to {maximum} (at most two decimal places). Send 0 to remove the bet.",
@@ -300,6 +302,8 @@ async def sync_keyboard(update, context, game, force=False):
     if admin:
         rows.append([t(context, "stop_button" if game[4] else "draw_button"),
                      t(context, "manage_button")])
+    if not (game[4] and game[6]):
+        rows.append([t(context, "oracle_button")])
     signature = (lang(context), bool(game[4]), bool(game[6]), admin)
     if not force and context.user_data.get("keyboard_signature") == signature:
         return
@@ -336,8 +340,7 @@ async def card(update, context, note=None, force_keyboard=False):
         rows.append([button(context, "stop_button" if assigned else "draw_button",
                             "stop" if assigned else "draw")])
         rows.append([button(context, "manage_button", "manage")])
-    if assigned and ready:
-        rows.append([button(context, "oracle_button", "oracle")])
+    rows.append([button(context, "oracle_button", "oracle")])
     rows.append([button(context, "nick_button", "nick")])
     await render(update, text, rows)
     await sync_keyboard(update, context, game, force=force_keyboard)
@@ -582,7 +585,8 @@ async def oracle_panel(update, context, note=None, page=0):
     user_id = update.effective_user.id
     state = db.get_oracle_state(game_id(), user_id)
     if not state or not state["is_assigned"] or not state["ready"]:
-        await card(update, context, t(context, "oracle_closed"))
+        key = "oracle_not_ready" if state and state["is_assigned"] else "oracle_closed"
+        await render(update, t(context, key), [[button(context, "back_button", "card")]])
         return
     bets = db.get_oracle_bets(game_id(), state["draw_generation"], user_id)
     if bets is None:
