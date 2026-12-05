@@ -9,7 +9,7 @@ from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 
 from bot.matching import make_assignments
-from bot.oracle import BANK
+from bot.oracle import MAX_STAKE, cents
 
 logger = logging.getLogger(__name__)
 PLAYER_EMOJIS = (
@@ -35,6 +35,7 @@ class Database:
                 self.db_url,
                 min_size=2,
                 max_size=10,
+                open=True,
                 timeout=30,
                 max_idle=300,  # 5 minutes
                 max_lifetime=3600,  # 1 hour
@@ -73,6 +74,7 @@ class Database:
                 cursor.execute("ALTER TABLE groups ADD COLUMN IF NOT EXISTS reminder_stage SMALLINT NOT NULL DEFAULT 0")
                 cursor.execute("ALTER TABLE groups ADD COLUMN IF NOT EXISTS draw_generation BIGINT NOT NULL DEFAULT 0")
                 cursor.execute("ALTER TABLE groups ADD COLUMN IF NOT EXISTS oracle_revealed BOOLEAN NOT NULL DEFAULT FALSE")
+                cursor.execute("ALTER TABLE groups ADD COLUMN IF NOT EXISTS wallet_migrated BOOLEAN NOT NULL DEFAULT FALSE")
                 cursor.execute("CREATE SEQUENCE IF NOT EXISTS secret_santa_room_id_seq START WITH 1000000000000")
                 cursor.execute("CREATE UNIQUE INDEX IF NOT EXISTS groups_invite_token_idx ON groups (invite_token)")
 
@@ -191,7 +193,7 @@ class Database:
                         draw_generation BIGINT NOT NULL,
                         bettor_id BIGINT NOT NULL,
                         candidate_id BIGINT NOT NULL,
-                        amount NUMERIC(6,2) NOT NULL CONSTRAINT oracle_bets_amount_check CHECK (amount > 0 AND amount <= 1000),
+                        amount NUMERIC(9,2) NOT NULL CONSTRAINT oracle_bets_amount_check CHECK (amount > 0 AND amount <= 1000000),
                         created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
                         updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
                         PRIMARY KEY (group_id, draw_generation, bettor_id, candidate_id),
@@ -201,8 +203,77 @@ class Database:
                 cursor.execute("ALTER TABLE oracle_bets DROP CONSTRAINT IF EXISTS oracle_bets_amount_check")
                 cursor.execute("""
                     ALTER TABLE oracle_bets ADD CONSTRAINT oracle_bets_amount_check
-                    CHECK (amount > 0 AND amount <= 1000)
+                    CHECK (amount > 0 AND amount <= 1000000)
                 """)
+                cursor.execute("ALTER TABLE oracle_bets ALTER COLUMN amount TYPE NUMERIC(9,2)")
+                cursor.execute("""
+                    CREATE TABLE IF NOT EXISTS game_wallets (
+                        group_id BIGINT NOT NULL REFERENCES groups(group_id) ON DELETE CASCADE,
+                        user_id BIGINT NOT NULL,
+                        balance_cents BIGINT NOT NULL DEFAULT 100000 CHECK (balance_cents >= 0),
+                        PRIMARY KEY (group_id, user_id)
+                    )
+                """)
+                cursor.execute("""
+                    INSERT INTO game_wallets (group_id, user_id)
+                    SELECT group_id, user_id FROM participants
+                    ON CONFLICT DO NOTHING
+                """)
+                cursor.execute("""
+                    SELECT group_id, draw_generation, is_assigned, oracle_revealed
+                    FROM groups WHERE wallet_migrated = FALSE FOR UPDATE
+                """)
+                for group_id, generation, assigned, revealed in cursor.fetchall():
+                    if assigned:
+                        cursor.execute("SELECT count(*) FROM participants WHERE group_id = %s AND ready = TRUE", (group_id,))
+                        multiplier = max(0, cursor.fetchone()[0] - 1)
+                        cursor.execute("""
+                            SELECT b.bettor_id, SUM(b.amount),
+                                   SUM(CASE WHEN santa.assigned_to = b.bettor_id THEN b.amount ELSE 0 END)
+                            FROM oracle_bets b LEFT JOIN participants santa
+                              ON santa.group_id = b.group_id AND santa.user_id = b.candidate_id
+                            WHERE b.group_id = %s AND b.draw_generation = %s
+                            GROUP BY b.bettor_id
+                        """, (group_id, generation))
+                        for bettor_id, total, correct in cursor.fetchall():
+                            delta = cents(correct * multiplier if revealed else 0) - cents(total)
+                            cursor.execute("""
+                                UPDATE game_wallets SET balance_cents = balance_cents + %s
+                                WHERE group_id = %s AND user_id = %s
+                            """, (delta, group_id, bettor_id))
+                    cursor.execute("UPDATE groups SET wallet_migrated = TRUE WHERE group_id = %s", (group_id,))
+                cursor.execute("ALTER TABLE groups ALTER COLUMN wallet_migrated SET DEFAULT TRUE")
+                cursor.execute("""
+                    CREATE TABLE IF NOT EXISTS rps_matches (
+                        id BIGSERIAL PRIMARY KEY,
+                        group_id BIGINT NOT NULL REFERENCES groups(group_id) ON DELETE CASCADE,
+                        challenger_id BIGINT NOT NULL,
+                        opponent_id BIGINT NOT NULL,
+                        stake_cents BIGINT NOT NULL CHECK (stake_cents > 0 AND stake_cents <= 100000000),
+                        status TEXT NOT NULL DEFAULT 'pending'
+                            CHECK (status IN ('pending', 'betting', 'active', 'resolved', 'declined', 'cancelled', 'expired')),
+                        challenger_move TEXT CHECK (challenger_move IN ('rock', 'paper', 'scissors')),
+                        opponent_move TEXT CHECK (opponent_move IN ('rock', 'paper', 'scissors')),
+                        winner_id BIGINT,
+                        betting_until TIMESTAMPTZ,
+                        expires_at TIMESTAMPTZ NOT NULL DEFAULT (CURRENT_TIMESTAMP + INTERVAL '24 hours'),
+                        created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                        resolved_at TIMESTAMPTZ,
+                        CHECK (challenger_id <> opponent_id)
+                    )
+                """)
+                cursor.execute("""
+                    CREATE TABLE IF NOT EXISTS rps_bets (
+                        match_id BIGINT NOT NULL REFERENCES rps_matches(id) ON DELETE CASCADE,
+                        bettor_id BIGINT NOT NULL,
+                        side_id BIGINT NOT NULL,
+                        amount_cents BIGINT NOT NULL CHECK (amount_cents > 0 AND amount_cents <= 100000000),
+                        payout_cents BIGINT NOT NULL DEFAULT 0,
+                        created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                        PRIMARY KEY (match_id, bettor_id)
+                    )
+                """)
+                cursor.execute("CREATE INDEX IF NOT EXISTS rps_matches_group_status_idx ON rps_matches (group_id, status, created_at DESC)")
 
                 conn.commit()
                 logger.info("Database tables initialized")
@@ -277,6 +348,8 @@ class Database:
                         VALUES (%s, %s, %s, %s, FALSE, %s)
                     """, (game_id, user_id, username, first_name,
                           self.pick_player_emoji(cursor, game_id)))
+                    cursor.execute("INSERT INTO game_wallets (group_id, user_id) VALUES (%s, %s) ON CONFLICT DO NOTHING",
+                                   (game_id, user_id))
                     conn.commit()
                     return "joined"
         except psycopg.Error as exc:
@@ -744,12 +817,22 @@ class Database:
             with self.get_connection() as conn:
                 with conn.cursor() as cursor:
                     cursor.execute("""
-                        SELECT admin_id, is_assigned FROM groups
+                        SELECT admin_id, is_assigned, draw_generation, oracle_revealed FROM groups
                         WHERE group_id = %s FOR UPDATE
                     """, (game_id,))
                     row = cursor.fetchone()
                     if not row or row[0] != admin_id or not row[1]:
                         return False
+                    if not row[3]:
+                        cursor.execute("""
+                            SELECT bettor_id, SUM(amount) FROM oracle_bets
+                            WHERE group_id = %s AND draw_generation = %s GROUP BY bettor_id
+                        """, (game_id, row[2]))
+                        for bettor_id, total in cursor.fetchall():
+                            cursor.execute("""
+                                UPDATE game_wallets SET balance_cents = balance_cents + %s
+                                WHERE group_id = %s AND user_id = %s
+                            """, (cents(total), game_id, bettor_id))
                     cursor.execute("UPDATE participants SET assigned_to = NULL WHERE group_id = %s", (game_id,))
                     cursor.execute("UPDATE groups SET is_assigned = FALSE, oracle_revealed = FALSE WHERE group_id = %s", (game_id,))
                     conn.commit()
@@ -804,9 +887,35 @@ class Database:
             logger.error("Could not read Oracle leaderboard: %s", exc)
             return None
 
+    @staticmethod
+    def ensure_wallet_row(cursor, group_id: int, user_id: int):
+        cursor.execute("SELECT 1 FROM participants WHERE group_id = %s AND user_id = %s", (group_id, user_id))
+        if not cursor.fetchone():
+            return False
+        cursor.execute("""
+            INSERT INTO game_wallets (group_id, user_id) VALUES (%s, %s)
+            ON CONFLICT DO NOTHING
+        """, (group_id, user_id))
+        return True
+
+    def get_wallet_balance(self, group_id: int, user_id: int):
+        try:
+            with self.get_connection() as conn:
+                with conn.cursor() as cursor:
+                    if not self.ensure_wallet_row(cursor, group_id, user_id):
+                        return None
+                    cursor.execute("SELECT balance_cents FROM game_wallets WHERE group_id = %s AND user_id = %s",
+                                   (group_id, user_id))
+                    balance = cursor.fetchone()[0]
+                    conn.commit()
+                    return Decimal(balance) / 100
+        except psycopg.Error as exc:
+            logger.error("Could not read game wallet: %s", exc)
+            return None
+
     def set_oracle_bet(self, group_id: int, bettor_id: int, candidate_id: int, amount: Decimal,
                        expected_generation: int) -> str:
-        if bettor_id == candidate_id or amount < 0 or amount > BANK:
+        if bettor_id == candidate_id or amount < 0 or amount > MAX_STAKE:
             return "invalid"
         try:
             with self.get_connection() as conn:
@@ -825,14 +934,27 @@ class Database:
                     """, (group_id, bettor_id, candidate_id))
                     if len(cursor.fetchall()) != 2:
                         return "invalid"
+                    if not self.ensure_wallet_row(cursor, group_id, bettor_id):
+                        return "invalid"
                     cursor.execute("""
-                        SELECT COALESCE(SUM(amount), 0) FROM oracle_bets
+                        SELECT balance_cents FROM game_wallets
+                        WHERE group_id = %s AND user_id = %s FOR UPDATE
+                    """, (group_id, bettor_id))
+                    balance_cents = cursor.fetchone()[0]
+                    cursor.execute("""
+                        SELECT amount FROM oracle_bets
                         WHERE group_id = %s AND draw_generation = %s
-                          AND bettor_id = %s AND candidate_id <> %s
+                          AND bettor_id = %s AND candidate_id = %s
                     """, (group_id, generation, bettor_id, candidate_id))
-                    other_total = cursor.fetchone()[0]
-                    if other_total + amount > BANK:
+                    old_row = cursor.fetchone()
+                    old_amount = old_row[0] if old_row else Decimal("0")
+                    delta = cents(amount - old_amount)
+                    if delta > balance_cents:
                         return "budget"
+                    cursor.execute("""
+                        UPDATE game_wallets SET balance_cents = balance_cents - %s
+                        WHERE group_id = %s AND user_id = %s
+                    """, (delta, group_id, bettor_id))
                     if amount == 0:
                         cursor.execute("""
                             DELETE FROM oracle_bets
@@ -860,7 +982,7 @@ class Database:
             with self.get_connection() as conn:
                 with conn.cursor() as cursor:
                     cursor.execute("""
-                        SELECT admin_id, is_assigned, oracle_revealed FROM groups
+                        SELECT admin_id, is_assigned, oracle_revealed, draw_generation FROM groups
                         WHERE group_id = %s FOR UPDATE
                     """, (group_id,))
                     state = cursor.fetchone()
@@ -870,6 +992,19 @@ class Database:
                         return "closed"
                     if state[2]:
                         return "already"
+                    cursor.execute("SELECT count(*) FROM participants WHERE group_id = %s AND ready = TRUE", (group_id,))
+                    multiplier = max(0, cursor.fetchone()[0] - 1)
+                    cursor.execute("""
+                        SELECT b.bettor_id, b.amount FROM oracle_bets b
+                        JOIN participants santa ON santa.group_id = b.group_id
+                          AND santa.user_id = b.candidate_id AND santa.assigned_to = b.bettor_id
+                        WHERE b.group_id = %s AND b.draw_generation = %s
+                    """, (group_id, state[3]))
+                    for bettor_id, amount in cursor.fetchall():
+                        cursor.execute("""
+                            UPDATE game_wallets SET balance_cents = balance_cents + %s
+                            WHERE group_id = %s AND user_id = %s
+                        """, (cents(amount) * multiplier, group_id, bettor_id))
                     cursor.execute("UPDATE groups SET oracle_revealed = TRUE WHERE group_id = %s", (group_id,))
                     conn.commit()
                     return "revealed"

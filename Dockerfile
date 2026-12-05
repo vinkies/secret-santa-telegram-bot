@@ -13,10 +13,11 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 COPY --from=ghcr.io/astral-sh/uv:latest /uv /usr/local/bin/uv
 
 # Copy dependency files
-COPY pyproject.toml .
+COPY pyproject.toml uv.lock ./
 
-# Install dependencies
-RUN uv pip install --system -r pyproject.toml
+# Install locked dependencies without the application code
+ENV UV_PYTHON_DOWNLOADS=0
+RUN uv sync --locked --no-dev --no-install-project
 
 
 # Final production image
@@ -33,9 +34,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 # Create non-root user
 RUN useradd -m -u 1000 botuser && chown -R botuser:botuser /app
 
-# Copy Python packages from builder
-COPY --from=builder /usr/local/lib/python3.13/site-packages /usr/local/lib/python3.13/site-packages
-COPY --from=builder /usr/local/bin /usr/local/bin
+# Copy locked Python environment from builder
+COPY --from=builder /app/.venv /app/.venv
 
 # Copy application code
 COPY --chown=botuser:botuser bot/ ./bot/
@@ -46,6 +46,7 @@ USER botuser
 
 # Set Python to run in unbuffered mode (better for logging)
 ENV PYTHONUNBUFFERED=1
+ENV PATH="/app/.venv/bin:$PATH"
 
 # Run the bot
 CMD ["python", "run.py"]

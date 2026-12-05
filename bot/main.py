@@ -13,8 +13,8 @@ from bot.utils import db
 from bot.handlers.single_game_handlers import (
     start, help_command, menu_command, invite_command, cancel_command,
     setup, set_date, set_price, assign, lang_command, join,
-    participants, info, my_assignment, chat_command, oracle_command, wish,
-    ui_callback, private_text, reminder_loop, chat_delivery_loop,
+    participants, info, my_assignment, chat_command, oracle_command, rps_command, wish,
+    ui_callback, private_text, reminder_loop, chat_delivery_loop, rps_loop,
     deadline_command, exclude_command,
 )
 
@@ -33,10 +33,11 @@ logging.getLogger("httpcore").setLevel(logging.WARNING)
 async def start_reminders(application):
     application.bot_data["reminder_task"] = asyncio.create_task(reminder_loop(application))
     application.bot_data["chat_delivery_task"] = asyncio.create_task(chat_delivery_loop(application))
+    application.bot_data["rps_task"] = asyncio.create_task(rps_loop(application))
 
 
 async def stop_reminders(application):
-    tasks = [application.bot_data.pop(key, None) for key in ("reminder_task", "chat_delivery_task")]
+    tasks = [application.bot_data.pop(key, None) for key in ("reminder_task", "chat_delivery_task", "rps_task")]
     for task in tasks:
         if task:
             task.cancel()
@@ -94,6 +95,7 @@ def main():
     application.add_handler(CommandHandler("wish", wish))
     application.add_handler(CommandHandler("chat", chat_command))
     application.add_handler(CommandHandler("oracle", oracle_command))
+    application.add_handler(CommandHandler("rps", rps_command))
     application.add_handler(CallbackQueryHandler(ui_callback, pattern=r"^(ui:|assign_)"))
     application.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, private_text))
 

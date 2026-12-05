@@ -4,7 +4,8 @@ import re
 from decimal import Decimal, InvalidOperation
 
 BANK = Decimal("1000.00")
-STAKE_PATTERN = re.compile(r"^\d{1,4}(?:[.,]\d{1,2})?$")
+MAX_STAKE = Decimal("1000000.00")
+STAKE_PATTERN = re.compile(r"^\d{1,7}(?:[.,]\d{1,2})?$")
 
 
 def parse_stake(value):
@@ -15,15 +16,12 @@ def parse_stake(value):
         amount = Decimal(value.replace(",", "."))
     except InvalidOperation:
         return None
-    return amount if Decimal("0") <= amount <= BANK else None
+    return amount if Decimal("0") <= amount <= MAX_STAKE else None
+
+
+def cents(value):
+    return int(Decimal(value) * 100)
 
 
 def money(value):
     return f"{Decimal(value):.2f}".rstrip("0").rstrip(".")
-
-
-def oracle_balance(bets, actual_santa_id, candidate_count):
-    spent = sum(bets.values(), Decimal("0"))
-    correct = bets.get(actual_santa_id, Decimal("0"))
-    payout = correct * candidate_count
-    return BANK - spent + payout, correct, payout
