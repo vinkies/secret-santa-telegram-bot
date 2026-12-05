@@ -191,12 +191,17 @@ class Database:
                         draw_generation BIGINT NOT NULL,
                         bettor_id BIGINT NOT NULL,
                         candidate_id BIGINT NOT NULL,
-                        amount NUMERIC(6,2) NOT NULL CHECK (amount > 0 AND amount <= 100),
+                        amount NUMERIC(6,2) NOT NULL CONSTRAINT oracle_bets_amount_check CHECK (amount > 0 AND amount <= 1000),
                         created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
                         updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
                         PRIMARY KEY (group_id, draw_generation, bettor_id, candidate_id),
                         CHECK (bettor_id <> candidate_id)
                     )
+                """)
+                cursor.execute("ALTER TABLE oracle_bets DROP CONSTRAINT IF EXISTS oracle_bets_amount_check")
+                cursor.execute("""
+                    ALTER TABLE oracle_bets ADD CONSTRAINT oracle_bets_amount_check
+                    CHECK (amount > 0 AND amount <= 1000)
                 """)
 
                 conn.commit()

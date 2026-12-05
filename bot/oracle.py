@@ -3,8 +3,8 @@
 import re
 from decimal import Decimal, InvalidOperation
 
-BANK = Decimal("100.00")
-STAKE_PATTERN = re.compile(r"^\d{1,3}(?:[.,]\d{1,2})?$")
+BANK = Decimal("1000.00")
+STAKE_PATTERN = re.compile(r"^\d{1,4}(?:[.,]\d{1,2})?$")
 
 
 def parse_stake(value):
