@@ -1,431 +1,59 @@
-# Production Deployment Guide
+# Сборка, развёртывание и восстановление
 
-This guide provides detailed instructions for deploying the Secret Santa Telegram Bot in a production environment.
+## Окружения
 
-## Table of Contents
+Проект запускается в Docker с Python 3.13 и PostgreSQL 16. На Hermes есть два независимых окружения:
 
-- [Prerequisites](#prerequisites)
-- [Environment Setup](#environment-setup)
-- [Docker Deployment](#docker-deployment)
-- [Database Management](#database-management)
-- [Monitoring](#monitoring)
-- [Backup and Recovery](#backup-and-recovery)
-- [Security Considerations](#security-considerations)
-- [Scaling](#scaling)
+| Окружение | Код | Контейнер бота | Контейнер базы |
+| --- | --- | --- | --- |
+| Основное | `/home/hermes/docker/secret-santa` (`main`) | `secret-santa-bot` | `secret-santa-db` |
+| Тестовое | `/home/hermes/docker/secret-santa-test` (ветка задачи) | `secret-santa-test-bot` | `secret-santa-test-db` |
 
-## Prerequisites
+У окружений разные токены, базы и Docker volumes. Токены и пароли находятся только в локальных `.env` на сервере. Тестовый Compose и быстрые скрипты находятся вне репозитория в `/home/hermes/.config/secret-santa-test/` и `/home/hermes/bin/`. Не копируйте их в Git. Из другого компьютера подключайтесь по настроенному SSH-доступу к `hermes`; не вставляйте секреты в командную строку или чат.
 
-### System Requirements
+## Первая сборка на своём сервере
 
-- **Server**: Linux server (Ubuntu 20.04+ or similar)
-- **Docker**: Version 20.10+
-- **Docker Compose**: Version 2.0+
-- **Memory**: Minimum 512MB RAM (1GB+ recommended)
-- **Storage**: 5GB+ available disk space
-
-### Required Accounts
-
-- Telegram Bot Token from [@BotFather](https://t.me/botfather)
-- Server with SSH access
-- Domain name (optional, for easier access)
-
-## Environment Setup
-
-### 1. Clone the Repository
+1. Создайте отдельного бота у BotFather и получите числовой Telegram ID администратора.
+2. Клонируйте репозиторий. Скопируйте `.env.example` в `.env`, заполните `BOT_TOKEN`, `BOT_ADMIN_ID`, настройки PostgreSQL и сделайте `chmod 600 .env`. Файл `.env` не публикуется.
+3. Выполните:
 
 ```bash
-git clone <your-repository-url>
-cd secret-santa-telegram-bot
+docker compose config --quiet
+docker compose up -d --build
+docker compose ps
+docker compose logs --tail=50 bot
 ```
 
-### 2. Configure Environment Variables
+В логах должно появиться `Application started`, база должна быть `healthy`. Откройте бота через `/start`. PostgreSQL хранит данные в Compose volume; не удаляйте его при обновлениях. `Dockerfile` ставит фиксированные зависимости из `uv.lock`, согласованные с `pyproject.toml`; `run.py` запускает polling. Один токен — один процесс polling.
 
-Create a `.env` file from the example:
+## Порядок выпуска на Hermes
+
+1. PR в `main` прошёл ревью и CI. Код проверен на тестовой PostgreSQL и в тестовом Telegram-боте. Ветка задачи и точный diff известны.
+2. В тестовом checkout переключитесь на ветку задачи с чистым рабочим деревом и выполните локальный `/home/hermes/bin/start-secret-santa-test`. Скрипт пересоздаёт только тестовый контейнер, не основную базу. Проверьте `/start`, нужные кнопки, миграцию и ошибки в логах.
+3. Слейте принятую ветку в `main` через GitHub. На основном checkout не должно быть локальных изменений: `git status --short` пуст.
+4. Зафиксируйте состояние участников и пожеланий без вывода текста. Пример запроса к основной базе:
 
 ```bash
-cp .env.example .env
+docker exec secret-santa-db psql -U secretsanta -d secretsanta -Atc \
+  "SELECT count(*), count(*) FILTER (WHERE wish IS NOT NULL AND btrim(wish) <> ''), md5(coalesce(jsonb_agg(jsonb_build_array(group_id,user_id,wish,nickname) ORDER BY group_id,user_id)::text, '[]')) FROM participants;"
 ```
 
-Edit `.env` with production values:
+5. Запустите `/home/hermes/bin/deploy-secret-santa`. Скрипт делает `fetch origin main`, проверяет fast-forward, создаёт полный сжатый дамп в `/home/hermes/backups/secret-santa/`, обновляет код и перезапускает **только** бот. Он проверяет `Application started`. PostgreSQL не перезапускается.
+6. Повторите запрос из пункта 4; число записей, число пожеланий и контрольная сумма должны совпасть, если в этот момент пользователи сами ничего не изменили. Проверьте `docker ps`, последние строки `docker logs secret-santa-bot`, коммит `git rev-parse --short HEAD` и новую функцию в Telegram. Если контрольная сумма изменилась, выясните причину до заявления об успешном выпуске.
 
-```bash
-# Telegram Bot Token (Required)
-BOT_TOKEN=1234567890:ABCdefGHIjklMNOpqrsTUVwxyz
+Перед миграцией или рискованным изменением создайте отдельный проверенный дамп даже при наличии автоматической копии скрипта. Дампы содержат пожелания и переписку; храните с правами `0600`, не публикуйте и не выводите содержимое в логи. Проверяйте `gzip -t` для сжатых копий.
 
-# PostgreSQL Configuration
-POSTGRES_USER=secretsanta
-POSTGRES_PASSWORD=<generate-strong-password>
-POSTGRES_DB=secretsanta
-```
+## Схема и совместимость
 
-**Security Best Practices:**
+`Database.init_db` выполняет добавочные миграции при старте. Изменения схемы должны работать на существующей базе и при повторном запуске. Для изменения кошелька и ставок сначала проверьте копию или отдельную тестовую базу: сумма хранится в центах, исторические раунды Оракула привязаны к `draw_generation`, дуэльные выплаты должны быть идемпотентны. Запрещены `DROP TABLE`, пересоздание volume и удаление участников как способ обновления.
 
-1. Generate a strong password (20+ characters):
-```bash
-openssl rand -base64 32
-```
+Перед выпуском новой миграции опишите в PR, что произойдёт при старте старого контейнера с новой схемой, можно ли вернуть прежний код, сколько займёт миграция и как проверить данные.
 
-2. Protect the `.env` file:
-```bash
-chmod 600 .env
-```
+## Неполадки и откат
 
-3. Never commit `.env` to version control
+- Если тестовый бот не запустился, основной не обновляйте. Посмотрите `docker logs --tail=100 secret-santa-test-bot` и исправьте ветку задачи.
+- Если основной скрипт остановился до смены коммита, проверьте его сообщение и состояние базы. Не пытайтесь исправить расхождение веток force-push.
+- Если новый код запустился, но работает неверно, подготовьте исправляющий PR или `git revert` проблемного коммита, проверьте его на тестовом боте и снова запустите штатный деплой. Старый код может быть несовместим с новой схемой — проверьте это до отката.
+- Восстановление PostgreSQL из дампа перезаписывает изменения после момента копии. Делайте его только при отдельном решении о потере этих новых данных: остановите polling, сохраните текущую неисправную базу, восстановите в отдельную базу для проверки, затем согласуйте переключение. Автоматический откат базы не выполняется.
 
-## Docker Deployment
-
-### Initial Deployment
-
-1. **Build and start the services:**
-
-```bash
-docker-compose up -d
-```
-
-2. **Verify services are running:**
-
-```bash
-docker-compose ps
-```
-
-You should see:
-- `secret-santa-bot` - running
-- `secret-santa-db` - running (healthy)
-
-3. **Check logs for errors:**
-
-```bash
-# All services
-docker-compose logs -f
-
-# Bot only
-docker-compose logs -f bot
-
-# Database only
-docker-compose logs -f db
-```
-
-### Updates and Maintenance
-
-**Update to latest version:**
-
-```bash
-git pull
-docker-compose down
-docker-compose build --no-cache
-docker-compose up -d
-```
-
-**Restart services:**
-
-```bash
-docker-compose restart
-```
-
-**Stop services:**
-
-```bash
-docker-compose down
-```
-
-## Database Management
-
-### Accessing the Database
-
-**PostgreSQL shell:**
-
-```bash
-docker-compose exec db psql -U secretsanta secretsanta
-```
-
-**Run SQL queries:**
-
-```bash
-docker-compose exec db psql -U secretsanta secretsanta -c "SELECT * FROM groups;"
-```
-
-### Database Schema
-
-The bot automatically creates these tables:
-
-- **groups**: Stores Secret Santa group information
-- **participants**: Stores participant information and assignments
-
-### Database Migrations
-
-Currently, the bot uses automatic schema initialization. For future schema changes:
-
-1. Create backup (see Backup section)
-2. Update database.py
-3. Restart bot to apply changes
-
-## Monitoring
-
-### Log Monitoring
-
-**Real-time logs:**
-
-```bash
-docker-compose logs -f bot
-```
-
-**Recent logs:**
-
-```bash
-docker-compose logs --tail=100 bot
-```
-
-**Save logs to file:**
-
-```bash
-docker-compose logs bot > bot.log
-```
-
-### Resource Monitoring
-
-**Container resource usage:**
-
-```bash
-docker stats
-```
-
-**Disk usage:**
-
-```bash
-docker system df
-```
-
-**Database size:**
-
-```bash
-docker-compose exec db psql -U secretsanta secretsanta -c "SELECT pg_size_pretty(pg_database_size('secretsanta'));"
-```
-
-### Health Checks
-
-The PostgreSQL container includes automatic health checks:
-
-```bash
-docker-compose ps
-```
-
-Look for `(healthy)` status next to the database.
-
-## Backup and Recovery
-
-### Automated Backups
-
-**Create a backup script** (`backup.sh`):
-
-```bash
-#!/bin/bash
-BACKUP_DIR="/path/to/backups"
-DATE=$(date +%Y%m%d_%H%M%S)
-BACKUP_FILE="$BACKUP_DIR/secretsanta_$DATE.sql"
-
-mkdir -p $BACKUP_DIR
-docker-compose exec -T db pg_dump -U secretsanta secretsanta > $BACKUP_FILE
-
-# Keep only last 30 days
-find $BACKUP_DIR -name "secretsanta_*.sql" -mtime +30 -delete
-
-echo "Backup created: $BACKUP_FILE"
-```
-
-**Make executable and schedule:**
-
-```bash
-chmod +x backup.sh
-
-# Add to crontab (daily at 2 AM)
-crontab -e
-# Add line:
-0 2 * * * /path/to/backup.sh
-```
-
-### Manual Backup
-
-**Create backup:**
-
-```bash
-docker-compose exec db pg_dump -U secretsanta secretsanta > backup_$(date +%Y%m%d).sql
-```
-
-**Compress backup:**
-
-```bash
-gzip backup_*.sql
-```
-
-### Restore from Backup
-
-**Restore database:**
-
-```bash
-docker-compose exec -T db psql -U secretsanta secretsanta < backup.sql
-```
-
-**Restore from compressed backup:**
-
-```bash
-gunzip -c backup.sql.gz | docker-compose exec -T db psql -U secretsanta secretsanta
-```
-
-## Security Considerations
-
-### Network Security
-
-1. **Firewall**: Only allow necessary ports
-```bash
-# Allow SSH
-ufw allow 22/tcp
-
-# Deny PostgreSQL from external access (only internal Docker network)
-ufw deny 5432/tcp
-
-ufw enable
-```
-
-2. **Docker network**: Database is isolated in `secret-santa-network`
-
-### Application Security
-
-1. **Non-root user**: Bot runs as `botuser` (UID 1000)
-2. **Environment variables**: Sensitive data stored in `.env`
-3. **Connection pooling**: Limits database connections
-
-### Regular Maintenance
-
-1. **Update dependencies:**
-```bash
-uv sync --upgrade
-```
-
-2. **Update Docker images:**
-```bash
-docker-compose pull
-docker-compose up -d
-```
-
-3. **Review logs** for suspicious activity
-
-## Scaling
-
-### Vertical Scaling
-
-**Increase resources in docker-compose.yml:**
-
-```yaml
-services:
-  bot:
-    deploy:
-      resources:
-        limits:
-          cpus: '2.0'
-          memory: 2G
-        reservations:
-          cpus: '0.5'
-          memory: 512M
-
-  db:
-    deploy:
-      resources:
-        limits:
-          cpus: '2.0'
-          memory: 2G
-```
-
-### Connection Pool Tuning
-
-Edit `bot/database.py`:
-
-```python
-self.pool = ConnectionPool(
-    self.db_url,
-    min_size=5,      # Increase for high traffic
-    max_size=20,     # Increase for high traffic
-    timeout=30,
-    max_idle=300,
-    max_lifetime=3600,
-)
-```
-
-### Horizontal Scaling
-
-For very high traffic:
-
-1. Use external PostgreSQL (AWS RDS, Google Cloud SQL, etc.)
-2. Run multiple bot instances with load balancer
-3. Configure shared database connection
-
-## Troubleshooting
-
-### Bot not starting
-
-```bash
-# Check logs
-docker-compose logs bot
-
-# Common issues:
-# 1. Invalid BOT_TOKEN
-# 2. Database not ready (wait 10-20 seconds)
-# 3. Port conflicts
-```
-
-### Database connection errors
-
-```bash
-# Check database health
-docker-compose ps db
-
-# Restart database
-docker-compose restart db
-
-# Check connectivity
-docker-compose exec bot ping db
-```
-
-### Out of memory
-
-```bash
-# Check memory usage
-free -h
-
-# Increase swap space or upgrade server
-# Reduce connection pool size
-```
-
-## Support
-
-For issues and questions:
-- Check logs: `docker-compose logs -f`
-- Review troubleshooting section in README.md
-- Open an issue on GitHub
-
-## Quick Reference
-
-```bash
-# Start services
-docker-compose up -d
-
-# Stop services
-docker-compose down
-
-# View logs
-docker-compose logs -f
-
-# Restart
-docker-compose restart
-
-# Backup database
-docker-compose exec db pg_dump -U secretsanta secretsanta > backup.sql
-
-# Restore database
-docker-compose exec -T db psql -U secretsanta secretsanta < backup.sql
-
-# Access database
-docker-compose exec db psql -U secretsanta secretsanta
-
-# Check status
-docker-compose ps
-```
+Локальные скрипты Hermes ускоряют развёртывание, но не заменяют ревью, тестовый этап и проверку сохранности данных.

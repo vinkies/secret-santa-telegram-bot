@@ -12,8 +12,9 @@ from telegram.error import NetworkError, RetryAfter
 from telegram.ext import ContextTypes
 
 from bot.compliments import wish_compliment
-from bot.oracle import BANK, money, oracle_balance, parse_stake
-from bot.utils import db
+from bot.oracle import cents, money, parse_stake
+from bot.rps import MOVES
+from bot.utils import db, rps
 
 logger = logging.getLogger(__name__)
 MSK = timezone(timedelta(hours=3))
@@ -115,15 +116,15 @@ COPY = {
         "prev_button": "‹ Назад", "next_button": "Далее ›",
         "oracle_button": "🔮 Оракул", "oracle_closed": "🔮 <b>Оракул</b>\n\nСтавки откроются после жеребьёвки. Чтобы участвовать, нажмите «Готово» до её начала.",
         "oracle_not_ready": "🔮 <b>Оракул</b>\n\nВы не успели нажать «Готово» до жеребьёвки. В этом раунде ставки недоступны.",
-        "oracle_title": "🔮 <b>Оракул</b>\n\nУгадайте, кто ваш Тайный Санта. У вас виртуальные $1000: поставьте любую часть суммы на одного или нескольких игроков. Ставки видите только вы.\n\n💵 Поставлено: ${spent}\n💰 Осталось: ${free}\n\nВерная ставка умножается на {multiplier}. Неиспользованные деньги сохраняются. Менять ставки можно до открытия итогов админом.",
+        "oracle_title": "🔮 <b>Оракул</b>\n\nУгадайте, кто ваш Тайный Санта. Стартовый баланс — $1000, общий с дуэлями. Ставки видите только вы.\n\n💵 В ставках Оракула: ${spent}\n💰 Доступно в кошельке: ${free}\n\nВерная ставка умножается на {multiplier}. Менять ставки можно до открытия итогов админом.",
         "oracle_candidate": "{name} · ${amount}",
         "oracle_bet_prompt": "🔮 <b>Ставка на {name}</b>\n\nСейчас: ${current}. Доступно для этой ставки: ${maximum}.\nОтправьте сумму от 0 до {maximum} (не больше двух знаков после запятой). 0 удаляет ставку.",
-        "oracle_invalid": "Введите сумму от 0 до $1000, не больше двух знаков после запятой.",
+        "oracle_invalid": "Введите сумму от 0 до доступного баланса, не больше двух знаков после запятой.",
         "oracle_budget": "Недостаточно виртуальных денег. Уменьшите другие ставки или эту сумму.",
         "oracle_saved": "✅ Ставка сохранена.", "oracle_removed": "✅ Ставка удалена.",
         "oracle_error": "Не удалось сохранить ставку. Попробуйте позже.",
         "oracle_locked": "Ставки уже закрыты. Откройте Оракул, чтобы увидеть итог.",
-        "oracle_revealed_title": "🔮 <b>Итоги Оракула</b>\n\nВаш Санта: {santa}\nВерная ставка: ${correct} × {multiplier} = ${payout}\nВаш итоговый баланс: <b>${balance}</b>\n\nЭто только виртуальная игра.",
+        "oracle_revealed_title": "🔮 <b>Итоги Оракула</b>\n\nВаш Санта: {santa}\nВерная ставка: ${correct} × {multiplier} = ${payout}\nОбщий баланс сейчас: <b>${balance}</b>\n\nЭто только виртуальная игра.",
         "oracle_reveal_button": "🔓 Открыть итоги Оракула",
         "oracle_reveal_confirm": "Открыть всем игрокам личность их Санты и итоги ставок? После этого менять ставки нельзя.",
         "oracle_reveal_done": "✅ Итоги Оракула открыты всем игрокам.",
@@ -131,6 +132,41 @@ COPY = {
         "oracle_reveal_already": "Итоги Оракула уже открыты.",
         "oracle_reveal_closed": "Сначала проведите жеребьёвку.",
         "oracle_reveal_error": "Не удалось открыть итоги. Попробуйте позже.",
+        "rps_button": "✊ Камень, ножницы, бумага",
+        "rps_title": "✊ <b>Камень, ножницы, бумага</b>\n\n💰 Общий баланс с Оракулом: ${balance}\n\nВызовите любого участника. Оба игрока ставят одинаковую сумму. После принятия вызова у зрителей есть 60 секунд для ставок на победителя. Затем игроки выбирают ход скрыто. Победитель получает двойную ставку, угадавший зритель — тоже. При ничьей или истечении времени все ставки возвращаются. Деньги виртуальные.",
+        "rps_new": "➕ Вызвать игрока", "rps_pick": "Выберите соперника. Он получит приглашение с вашей ставкой.",
+        "rps_challenge_prompt": "✊ Вызов для {name}\n\nВаш баланс: ${balance}. Отправьте ставку от $0.01 до доступного баланса. Соперник должен подтвердить такую же ставку.",
+        "rps_bet_prompt": "🎟 Ставка на {name}\n\nУже поставлено: ${current}. Можно поставить до ${maximum}. Отправьте сумму; 0 отменяет ставку до начала ходов.",
+        "rps_amount_invalid": "Введите сумму с точностью до цента. В вызове минимум $0.01; ставку зрителя можно отменить числом 0.",
+        "rps_funds": "В общем кошельке недостаточно средств для этой ставки.",
+        "rps_busy": "Один из игроков уже участвует в незавершённой дуэли.",
+        "rps_limit": "Можно отправить не больше трёх открытых вызовов. Дождитесь ответа или отмените старый.",
+        "rps_error": "Не удалось выполнить действие. Попробуйте позже.",
+        "rps_invalid": "Этот вызов или ставка недоступны.",
+        "rps_closed": "Дуэль уже закрыта или стадия изменилась.",
+        "rps_expired": "Срок дуэли истёк; удержанные ставки возвращены.",
+        "rps_forbidden": "Это действие доступно другому участнику дуэли.",
+        "rps_wait": "Ставки зрителей ещё открыты. Ходы станут доступны после окончания 60 секунд.",
+        "rps_already": "Вы уже выбрали ход. Ждём второго игрока.",
+        "rps_created": "✅ Вызов отправлен. Ставка спишется после принятия соперником.",
+        "rps_invite": "✊ <b>Вызов на дуэль #{id}</b>\n\n{challenger} предлагает сыграть в камень, ножницы, бумагу. Ставка каждого: ${stake}. Срок ответа — 24 часа.",
+        "rps_accept": "✅ Принять", "rps_decline": "✖️ Отклонить", "rps_cancel": "✖️ Отменить вызов",
+        "rps_accepted": "✅ Вызов принят. Ставки игроков списаны. У зрителей 60 секунд, потом выбирайте ход.",
+        "rps_betting_notice": "🎟 <b>Дуэль #{id}: ставки открыты на 60 секунд</b>\n\n{challenger} против {opponent}. Ставка каждого: ${stake}. Зрители могут угадать победителя и поставить из общего кошелька.",
+        "rps_bet_button": "🎟 Поставить на {name}",
+        "rps_bet_saved": "✅ Ставка зрителя сохранена.", "rps_bet_removed": "✅ Ставка зрителя отменена.",
+        "rps_active_notice": "✊ Дуэль #{id}: ставки закрыты. Выберите камень, ножницы или бумагу. Ход увидят только после выбора обоих игроков.",
+        "rps_moved": "✅ Ход сохранён. Ждём соперника.",
+        "rps_result_notice": "🏁 <b>Дуэль #{id} завершена</b>\n\n{challenger}: {challenger_move}\n{opponent}: {opponent_move}\n\n{result}\nСтавка игроков: ${stake}. Зрители, угадавшие победителя, получили двойную ставку; при ничьей всем вернули деньги.",
+        "rps_win": "🏆 Победитель: {name}", "rps_tie": "🤝 Ничья — все ставки возвращены.",
+        "rps_expired_notice": "⌛ Дуэль #{id} истекла. Ставки игроков и зрителей возвращены.",
+        "rps_declined_notice": "✖️ Дуэль #{id} отклонена.", "rps_cancelled_notice": "✖️ Дуэль #{id} отменена.",
+        "rps_open": "Открыть дуэль", "rps_status_pending": "ожидает ответа", "rps_status_betting": "ставки зрителей",
+        "rps_status_active": "выбор хода", "rps_status_resolved": "завершена", "rps_status_expired": "истекла",
+        "rps_status_declined": "отклонена", "rps_status_cancelled": "отменена",
+        "rps_match_title": "✊ <b>Дуэль #{id}</b>\n\n{challenger} против {opponent}\nСтавка каждого: ${stake}\nСтатус: {status}\nВаш баланс: ${balance}",
+        "rps_bet_info": "\nВаша ставка зрителя: ${amount} на {name}.",
+        "rps_history": "\n\nВаши и открытые дуэли:",
     },
     "en": {
         "pending": "🎄 <b>Secret Santa</b>\n\nYou're in! Want to add a gift wish? It's optional. Tap Done when you're ready.\n\n👥 Ready: {ready}/{total}\n📝 Wish: {wish}\n🎭 Nickname: {nickname}",
@@ -227,15 +263,15 @@ COPY = {
         "prev_button": "‹ Previous", "next_button": "Next ›",
         "oracle_button": "🔮 Oracle", "oracle_closed": "🔮 <b>Oracle</b>\n\nBetting opens after the draw. Tap Done before the draw to take part.",
         "oracle_not_ready": "🔮 <b>Oracle</b>\n\nYou did not tap Done before the draw. Betting is unavailable in this round.",
-        "oracle_title": "🔮 <b>Oracle</b>\n\nGuess who your Secret Santa is. You have virtual $1000 to split among one or more players. Only you can see your bets.\n\n💵 Staked: ${spent}\n💰 Available: ${free}\n\nA correct bet pays {multiplier}×. Unspent money stays in your balance. You can change bets until the admin reveals the results.",
+        "oracle_title": "🔮 <b>Oracle</b>\n\nGuess who your Secret Santa is. Your starting balance is $1000, shared with duels. Only you can see your bets.\n\n💵 Oracle stakes: ${spent}\n💰 Wallet available: ${free}\n\nA correct bet pays {multiplier}×. You can change bets until the admin reveals the results.",
         "oracle_candidate": "{name} · ${amount}",
         "oracle_bet_prompt": "🔮 <b>Bet on {name}</b>\n\nCurrent: ${current}. Available for this bet: ${maximum}.\nSend an amount from 0 to {maximum} (at most two decimal places). Send 0 to remove the bet.",
-        "oracle_invalid": "Enter an amount from $0 to $1000, with at most two decimal places.",
+        "oracle_invalid": "Enter an amount up to your available balance, with at most two decimal places.",
         "oracle_budget": "Not enough virtual money. Reduce another bet or this amount.",
         "oracle_saved": "✅ Bet saved.", "oracle_removed": "✅ Bet removed.",
         "oracle_error": "Could not save your bet. Please try again.",
         "oracle_locked": "Bets are closed. Open Oracle to see the result.",
-        "oracle_revealed_title": "🔮 <b>Oracle results</b>\n\nYour Santa: {santa}\nCorrect bet: ${correct} × {multiplier} = ${payout}\nFinal balance: <b>${balance}</b>\n\nThis game uses virtual money only.",
+        "oracle_revealed_title": "🔮 <b>Oracle results</b>\n\nYour Santa: {santa}\nCorrect bet: ${correct} × {multiplier} = ${payout}\nShared balance now: <b>${balance}</b>\n\nThis game uses virtual money only.",
         "oracle_reveal_button": "🔓 Reveal Oracle results",
         "oracle_reveal_confirm": "Reveal each player's Santa and bet result? Bets cannot be changed after this.",
         "oracle_reveal_done": "✅ Oracle results revealed to all players.",
@@ -243,6 +279,41 @@ COPY = {
         "oracle_reveal_already": "Oracle results are already open.",
         "oracle_reveal_closed": "Run the draw first.",
         "oracle_reveal_error": "Could not reveal results. Please try again.",
+        "rps_button": "✊ Rock, paper, scissors",
+        "rps_title": "✊ <b>Rock, paper, scissors</b>\n\n💰 Balance shared with Oracle: ${balance}\n\nChallenge any player. Both players stake the same amount. Spectators have 60 seconds to bet on a winner after acceptance. Players then choose moves secretly. The duel winner receives twice their stake; correct spectator bets also pay 2×. Ties and timeouts refund every stake. All money is virtual.",
+        "rps_new": "➕ Challenge a player", "rps_pick": "Choose an opponent. They will receive your challenge and stake.",
+        "rps_challenge_prompt": "✊ Challenge {name}\n\nYour balance: ${balance}. Send a stake from $0.01 up to your available balance. Your opponent must match it.",
+        "rps_bet_prompt": "🎟 Bet on {name}\n\nCurrent bet: ${current}. Maximum: ${maximum}. Send an amount; 0 cancels the bet before moves begin.",
+        "rps_amount_invalid": "Enter an amount to the cent. Challenges start at $0.01; send 0 to cancel a spectator bet.",
+        "rps_funds": "Your shared wallet does not have enough for this stake.",
+        "rps_busy": "One player is already in an unfinished duel.",
+        "rps_limit": "You can have at most three open challenges. Wait for a reply or cancel one.",
+        "rps_error": "Could not complete the action. Please try again.",
+        "rps_invalid": "This challenge or bet is unavailable.",
+        "rps_closed": "The duel is closed or its stage has changed.",
+        "rps_expired": "The duel expired; held stakes were refunded.",
+        "rps_forbidden": "This action belongs to another duel player.",
+        "rps_wait": "Spectator bets are still open. Moves become available after 60 seconds.",
+        "rps_already": "Your move is saved. Waiting for the other player.",
+        "rps_created": "✅ Challenge sent. Your stake is taken when your opponent accepts.",
+        "rps_invite": "✊ <b>Duel challenge #{id}</b>\n\n{challenger} invites you to play rock, paper, scissors. Each player stakes ${stake}. Reply within 24 hours.",
+        "rps_accept": "✅ Accept", "rps_decline": "✖️ Decline", "rps_cancel": "✖️ Cancel challenge",
+        "rps_accepted": "✅ Challenge accepted. Both player stakes are held. Spectators have 60 seconds to bet, then choose your move.",
+        "rps_betting_notice": "🎟 <b>Duel #{id}: bets open for 60 seconds</b>\n\n{challenger} versus {opponent}. Each stakes ${stake}. Spectators can bet on a winner from their shared wallet.",
+        "rps_bet_button": "🎟 Bet on {name}",
+        "rps_bet_saved": "✅ Spectator bet saved.", "rps_bet_removed": "✅ Spectator bet removed.",
+        "rps_active_notice": "✊ Duel #{id}: bets are closed. Choose rock, paper or scissors. Moves stay hidden until both players choose.",
+        "rps_moved": "✅ Move saved. Waiting for your opponent.",
+        "rps_result_notice": "🏁 <b>Duel #{id} finished</b>\n\n{challenger}: {challenger_move}\n{opponent}: {opponent_move}\n\n{result}\nPlayer stake: ${stake}. Correct spectator bets paid 2×; ties refunded everyone.",
+        "rps_win": "🏆 Winner: {name}", "rps_tie": "🤝 Tie — all stakes refunded.",
+        "rps_expired_notice": "⌛ Duel #{id} expired. Player and spectator stakes were refunded.",
+        "rps_declined_notice": "✖️ Duel #{id} was declined.", "rps_cancelled_notice": "✖️ Duel #{id} was cancelled.",
+        "rps_open": "Open duel", "rps_status_pending": "waiting for reply", "rps_status_betting": "spectator bets",
+        "rps_status_active": "choose moves", "rps_status_resolved": "finished", "rps_status_expired": "expired",
+        "rps_status_declined": "declined", "rps_status_cancelled": "cancelled",
+        "rps_match_title": "✊ <b>Duel #{id}</b>\n\n{challenger} versus {opponent}\nEach stakes: ${stake}\nStatus: {status}\nYour balance: ${balance}",
+        "rps_bet_info": "\nYour spectator bet: ${amount} on {name}.",
+        "rps_history": "\n\nYour and open duels:",
     },
 }
 
@@ -292,7 +363,7 @@ async def sync_keyboard(update, context, game, force=False):
     if game[4] and game[6]:
         rows = [[t(context, "kb_wish"), t(context, "kb_roster")],
                 [t(context, "kb_result"), t(context, "oracle_button")],
-                [t(context, "kb_santa")]]
+                [t(context, "kb_santa")], [t(context, "rps_button")]]
     elif game[6] or game[4]:
         rows = [[t(context, "kb_wish"), t(context, "kb_roster")]]
     else:
@@ -303,7 +374,7 @@ async def sync_keyboard(update, context, game, force=False):
         rows.append([t(context, "stop_button" if game[4] else "draw_button"),
                      t(context, "manage_button")])
     if not (game[4] and game[6]):
-        rows.append([t(context, "oracle_button")])
+        rows.append([t(context, "oracle_button"), t(context, "rps_button")])
     signature = (lang(context), bool(game[4]), bool(game[6]), admin)
     if not force and context.user_data.get("keyboard_signature") == signature:
         return
@@ -340,7 +411,7 @@ async def card(update, context, note=None, force_keyboard=False):
         rows.append([button(context, "stop_button" if assigned else "draw_button",
                             "stop" if assigned else "draw")])
         rows.append([button(context, "manage_button", "manage")])
-    rows.append([button(context, "oracle_button", "oracle")])
+    rows.append([button(context, "oracle_button", "oracle"), button(context, "rps_button", "rps")])
     rows.append([button(context, "nick_button", "nick")])
     await render(update, text, rows)
     await sync_keyboard(update, context, game, force=force_keyboard)
@@ -589,7 +660,8 @@ async def oracle_panel(update, context, note=None, page=0):
         await render(update, t(context, key), [[button(context, "back_button", "card")]])
         return
     bets = db.get_oracle_bets(game_id(), state["draw_generation"], user_id)
-    if bets is None:
+    balance = db.get_wallet_balance(game_id(), user_id)
+    if bets is None or balance is None:
         await card(update, context, t(context, "oracle_error"))
         return
     people = oracle_players(user_id)
@@ -599,7 +671,8 @@ async def oracle_panel(update, context, note=None, page=0):
             await card(update, context, t(context, "oracle_error"))
             return
         display, real = person_identity(santa)
-        balance, correct, payout = oracle_balance(bets, santa[0], len(people))
+        correct = bets.get(santa[0], Decimal("0"))
+        payout = correct * len(people)
         text = t(context, "oracle_revealed_title", santa=f"{display} · Telegram: {real}",
                  correct=money(correct), multiplier=len(people), payout=money(payout), balance=money(balance))
         if note:
@@ -607,7 +680,7 @@ async def oracle_panel(update, context, note=None, page=0):
         await render(update, text, [[button(context, "back_button", "card")]])
         return
     spent = sum(bets.values(), Decimal("0"))
-    text = t(context, "oracle_title", spent=money(spent), free=money(BANK - spent), multiplier=len(people))
+    text = t(context, "oracle_title", spent=money(spent), free=money(balance), multiplier=len(people))
     if note:
         text = html.escape(note) + "\n\n" + text
     page = max(0, min(page, (len(people) - 1) // 8))
@@ -640,11 +713,12 @@ async def oracle_bet_prompt(update, context, generation, candidate_id):
         return
     person = next((p for p in oracle_players(user_id) if p[0] == candidate_id), None)
     bets = db.get_oracle_bets(game_id(), state["draw_generation"], user_id)
-    if person is None or bets is None:
+    balance = db.get_wallet_balance(game_id(), user_id)
+    if person is None or bets is None or balance is None:
         await oracle_panel(update, context, t(context, "oracle_error"))
         return
     current = bets.get(candidate_id, Decimal("0"))
-    maximum = BANK - sum(bets.values(), Decimal("0")) + current
+    maximum = balance + current
     display, real = person_identity(person)
     context.user_data["pending"] = f"oracle:{generation}:{candidate_id}"
     await render(update, t(context, "oracle_bet_prompt", name=f"{display} · Telegram: {real}",
@@ -703,6 +777,271 @@ async def reveal_oracle(update, context, confirm=False):
     else:
         await card(update, context, t(context, "oracle_reveal_" + status
                                       if status in ("already", "closed", "error") else "admin_only"))
+
+
+RPS_LABELS = {"rock": "🪨", "paper": "📄", "scissors": "✂️"}
+
+
+def rps_amount(value):
+    return money(Decimal(value) / 100)
+
+
+def rps_person(user_id):
+    person = next((p for p in db.get_room_participants(game_id()) if p[0] == user_id), None)
+    if not person:
+        return html.escape(str(user_id))
+    display, real = person_identity(person)
+    return f"{display} · {real}"
+
+
+def rps_button_name(user_id):
+    person = next((p for p in db.get_room_participants(game_id()) if p[0] == user_id), None)
+    return player_button_name(person) if person else str(user_id)
+
+
+async def rps_panel(update, context, note=None):
+    user_id = update.effective_user.id
+    balance = db.get_wallet_balance(game_id(), user_id)
+    if balance is None:
+        await card(update, context, t(context, "rps_error"))
+        return
+    text = t(context, "rps_title", balance=money(balance))
+    if note:
+        text = html.escape(note) + "\n\n" + text
+    matches = rps.get_matches(game_id(), user_id)
+    rows = [[button(context, "rps_new", "rps_new")]]
+    if matches:
+        text += t(context, "rps_history")
+        for match in matches[:12]:
+            opponent = match["opponent_id"] if match["challenger_id"] == user_id else match["challenger_id"]
+            name = rps_button_name(opponent)
+            status = t(context, "rps_status_" + match["status"])
+            rows.append([InlineKeyboardButton(f"#{match['id']} {name[:25]} · {status}"[:62],
+                                              callback_data=f"ui:rps_match:{match['id']}")])
+    rows.append([button(context, "back_button", "card")])
+    await render(update, text, rows)
+
+
+async def rps_pick_player(update, context, page=0):
+    people = [person for person in db.get_room_participants(game_id())
+              if person[0] != update.effective_user.id]
+    page = max(0, min(page, max(0, (len(people) - 1) // 8)))
+    rows = [[InlineKeyboardButton(player_button_name(person), callback_data=f"ui:rps_challenge:{person[0]}")]
+            for person in people[page * 8:(page + 1) * 8]]
+    nav = []
+    if page:
+        nav.append(InlineKeyboardButton(t(context, "prev_button"), callback_data=f"ui:rps_new:{page - 1}"))
+    if (page + 1) * 8 < len(people):
+        nav.append(InlineKeyboardButton(t(context, "next_button"), callback_data=f"ui:rps_new:{page + 1}"))
+    if nav:
+        rows.append(nav)
+    rows.append([button(context, "back_button", "rps")])
+    await render(update, t(context, "rps_pick"), rows)
+
+
+async def rps_challenge_prompt(update, context, opponent_id):
+    person = next((p for p in db.get_room_participants(game_id()) if p[0] == opponent_id), None)
+    balance = db.get_wallet_balance(game_id(), update.effective_user.id)
+    if person is None or opponent_id == update.effective_user.id or balance is None:
+        await rps_panel(update, context, t(context, "rps_invalid"))
+        return
+    context.user_data["pending"] = f"rps_challenge:{opponent_id}"
+    await render(update, t(context, "rps_challenge_prompt", name=rps_person(opponent_id), balance=money(balance)),
+                 [[button(context, "cancel_button", "rps")]])
+
+
+async def rps_challenge_input(update, context, opponent_id, value):
+    amount = parse_stake(value)
+    if amount is None or amount <= 0:
+        await update.effective_message.reply_text(t(context, "rps_amount_invalid"))
+        return
+    status, match_id = rps.create(game_id(), update.effective_user.id, opponent_id, cents(amount))
+    if status != "created":
+        await update.effective_message.reply_text(t(context, "rps_" + status
+                                                   if status in ("funds", "busy", "limit", "invalid") else "rps_error"))
+        return
+    context.user_data.pop("pending", None)
+    markup = InlineKeyboardMarkup([[
+        InlineKeyboardButton(t(context, "rps_accept"), callback_data=f"ui:rps_accept:{match_id}"),
+        InlineKeyboardButton(t(context, "rps_decline"), callback_data=f"ui:rps_decline:{match_id}"),
+    ]])
+    try:
+        await context.bot.send_message(opponent_id,
+            t(context, "rps_invite", id=match_id, challenger=rps_person(update.effective_user.id),
+              stake=money(amount)), parse_mode=ParseMode.HTML, reply_markup=markup)
+    except Exception as exc:
+        logger.warning("Could not notify duel opponent %s: %s", opponent_id, exc)
+    await rps_panel(update, context, t(context, "rps_created"))
+
+
+async def rps_match_panel(update, context, match_id, note=None):
+    match = rps.get_match(game_id(), match_id)
+    balance = db.get_wallet_balance(game_id(), update.effective_user.id)
+    if match is None or balance is None:
+        await rps_panel(update, context, t(context, "rps_invalid"))
+        return
+    user_id = update.effective_user.id
+    text = t(context, "rps_match_title", id=match_id, challenger=rps_person(match["challenger_id"]),
+             opponent=rps_person(match["opponent_id"]), stake=rps_amount(match["stake_cents"]),
+             status=t(context, "rps_status_" + match["status"]), balance=money(balance))
+    bet = rps.get_bet(match_id, user_id)
+    if bet:
+        text += t(context, "rps_bet_info", amount=rps_amount(bet["amount_cents"]),
+                  name=rps_person(bet["side_id"]))
+    if match["status"] == "resolved":
+        victor = match["winner_id"]
+        result_text = t(context, "rps_win", name=rps_person(victor)) if victor else t(context, "rps_tie")
+        text += "\n\n" + t(context, "rps_result_notice", id=match_id,
+                            challenger=rps_person(match["challenger_id"]),
+                            opponent=rps_person(match["opponent_id"]),
+                            challenger_move=RPS_LABELS[match["challenger_move"]],
+                            opponent_move=RPS_LABELS[match["opponent_move"]],
+                            result=result_text, stake=rps_amount(match["stake_cents"]))
+    if note:
+        text = html.escape(note) + "\n\n" + text
+    rows = []
+    if match["status"] == "pending":
+        if user_id == match["opponent_id"]:
+            rows.append([button(context, "rps_accept", f"rps_accept:{match_id}"),
+                         button(context, "rps_decline", f"rps_decline:{match_id}")])
+        elif user_id == match["challenger_id"]:
+            rows.append([button(context, "rps_cancel", f"rps_cancel:{match_id}")])
+    elif match["status"] == "betting" and user_id not in (match["challenger_id"], match["opponent_id"]):
+        for side in (match["challenger_id"], match["opponent_id"]):
+            rows.append([InlineKeyboardButton(t(context, "rps_bet_button", name=rps_button_name(side))[:55],
+                                              callback_data=f"ui:rps_bet:{match_id}:{side}")])
+    elif match["status"] == "active" and user_id in (match["challenger_id"], match["opponent_id"]):
+        own_move = match["challenger_move"] if user_id == match["challenger_id"] else match["opponent_move"]
+        if not own_move:
+            rows.append([InlineKeyboardButton(RPS_LABELS[move], callback_data=f"ui:rps_move:{match_id}:{move}")
+                         for move in MOVES])
+        else:
+            text += "\n\n" + t(context, "rps_already")
+    rows.append([button(context, "back_button", "rps")])
+    await render(update, text, rows)
+
+
+async def rps_bet_prompt(update, context, match_id, side_id):
+    match = rps.get_match(game_id(), match_id)
+    user_id = update.effective_user.id
+    if not match or match["status"] != "betting" or datetime.now(timezone.utc) >= match["betting_until"] \
+            or user_id in (match["challenger_id"], match["opponent_id"]) \
+            or side_id not in (match["challenger_id"], match["opponent_id"]):
+        await rps_match_panel(update, context, match_id, t(context, "rps_closed"))
+        return
+    balance = db.get_wallet_balance(game_id(), user_id)
+    bet = rps.get_bet(match_id, user_id)
+    if balance is None:
+        await rps_panel(update, context, t(context, "rps_error"))
+        return
+    current = Decimal(bet["amount_cents"]) / 100 if bet else Decimal("0")
+    context.user_data["pending"] = f"rps_bet:{match_id}:{side_id}"
+    await render(update, t(context, "rps_bet_prompt", name=rps_person(side_id), current=money(current),
+                           maximum=money(balance + current)),
+                 [[button(context, "cancel_button", f"rps_match:{match_id}")]])
+
+
+async def rps_bet_input(update, context, match_id, side_id, value):
+    amount = parse_stake(value)
+    if amount is None:
+        await update.effective_message.reply_text(t(context, "rps_amount_invalid"))
+        return
+    status = rps.bet(game_id(), match_id, update.effective_user.id, side_id, cents(amount))
+    if status in ("saved", "removed"):
+        context.user_data.pop("pending", None)
+        await rps_match_panel(update, context, match_id, t(context, "rps_bet_" + status))
+    elif status == "closed":
+        context.user_data.pop("pending", None)
+        await rps_match_panel(update, context, match_id, t(context, "rps_closed"))
+    else:
+        await update.effective_message.reply_text(t(context, "rps_" + status
+                                                   if status in ("funds", "invalid") else "rps_error"))
+
+
+async def rps_notify(application, match_id, key, all_players=False):
+    match = rps.get_match(game_id(), match_id)
+    if not match:
+        return
+    people = db.get_room_participants(game_id())
+    targets = people if all_players else [p for p in people if p[0] in (match["challenger_id"], match["opponent_id"])]
+    for person in targets:
+        user_lang = application.user_data.get(person[0], {}).get("lang", "ru")
+        copy = COPY[user_lang if user_lang in COPY else "ru"]
+        if key == "rps_betting_notice":
+            body = copy[key].format(id=match_id, challenger=rps_person(match["challenger_id"]),
+                                    opponent=rps_person(match["opponent_id"]),
+                                    stake=rps_amount(match["stake_cents"]))
+        elif key == "rps_result_notice":
+            result_text = (copy["rps_win"].format(name=rps_person(match["winner_id"]))
+                           if match["winner_id"] else copy["rps_tie"])
+            body = copy[key].format(id=match_id, challenger=rps_person(match["challenger_id"]),
+                                    opponent=rps_person(match["opponent_id"]),
+                                    challenger_move=RPS_LABELS[match["challenger_move"]],
+                                    opponent_move=RPS_LABELS[match["opponent_move"]],
+                                    result=result_text, stake=rps_amount(match["stake_cents"]))
+        else:
+            body = copy[key].format(id=match_id)
+        markup = InlineKeyboardMarkup([[InlineKeyboardButton(copy["rps_open"], callback_data=f"ui:rps_match:{match_id}")]])
+        try:
+            await application.bot.send_message(person[0], body, parse_mode=ParseMode.HTML, reply_markup=markup)
+        except Exception as exc:
+            logger.warning("Could not notify duel player %s: %s", person[0], exc)
+
+
+async def rps_loop(application):
+    while True:
+        try:
+            for match_id, status, _, _ in rps.advance_due(game_id()):
+                if status == "active":
+                    await rps_notify(application, match_id, "rps_active_notice")
+                else:
+                    await rps_notify(application, match_id, "rps_expired_notice", all_players=True)
+        except Exception:
+            logger.exception("Duel timer loop failed")
+        await asyncio.sleep(10)
+
+
+async def rps_callback(update, context, action, parts):
+    try:
+        if action == "rps":
+            await rps_panel(update, context)
+        elif action == "rps_new":
+            await rps_pick_player(update, context, int(parts[2]) if len(parts) > 2 else 0)
+        elif action == "rps_challenge":
+            await rps_challenge_prompt(update, context, int(parts[2]))
+        elif action == "rps_match":
+            await rps_match_panel(update, context, int(parts[2]))
+        elif action == "rps_bet":
+            await rps_bet_prompt(update, context, int(parts[2]), int(parts[3]))
+        elif action in ("rps_accept", "rps_decline", "rps_cancel"):
+            match_id = int(parts[2])
+            if action == "rps_cancel":
+                status = rps.cancel(game_id(), match_id, update.effective_user.id)
+            else:
+                status = rps.answer(game_id(), match_id, update.effective_user.id, action == "rps_accept")
+            if status == "accepted":
+                await rps_match_panel(update, context, match_id, t(context, "rps_accepted"))
+                await rps_notify(context.application, match_id, "rps_betting_notice", all_players=True)
+            elif status in ("declined", "cancelled"):
+                await rps_match_panel(update, context, match_id)
+                await rps_notify(context.application, match_id, "rps_" + status + "_notice")
+            else:
+                await rps_match_panel(update, context, match_id,
+                                      t(context, "rps_" + status if status in ("funds", "busy", "closed", "expired", "forbidden") else "rps_error"))
+        elif action == "rps_move":
+            match_id = int(parts[2])
+            status, _ = rps.move(game_id(), match_id, update.effective_user.id, parts[3])
+            await rps_match_panel(update, context, match_id,
+                                  t(context, "rps_" + status if status in ("moved", "wait", "already", "closed", "forbidden", "expired") else "rps_error")
+                                  if status != "resolved" else None)
+            if status == "resolved":
+                await rps_notify(context.application, match_id, "rps_result_notice", all_players=True)
+            elif status == "expired":
+                await rps_notify(context.application, match_id, "rps_expired_notice", all_players=True)
+        else:
+            await rps_panel(update, context)
+    except (ValueError, IndexError):
+        await rps_panel(update, context, t(context, "rps_invalid"))
 
 
 async def my_assignment(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -1100,6 +1439,8 @@ async def ui_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await reveal_oracle(update, context)
     elif action == "oracle_reveal_confirm":
         await reveal_oracle(update, context, confirm=True)
+    elif action.startswith("rps"):
+        await rps_callback(update, context, action, parts)
     elif action == "manage":
         await admin_panel(update, context)
     elif action == "exclude":
@@ -1155,6 +1496,7 @@ async def private_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
     actions = {t(context, "kb_wish"): "wish", t(context, "kb_ready"): "ready",
                t(context, "kb_roster"): "roster", t(context, "kb_result"): "result",
                t(context, "kb_santa"): "message", t(context, "oracle_button"): "oracle",
+               t(context, "rps_button"): "rps",
                t(context, "draw_button"): "draw", t(context, "stop_button"): "stop",
                t(context, "manage_button"): "manage", "🎲 Жеребьёвка": "draw",
                "Создать комнату 🛠️": "card", "Войти в комнату 🚪": "card",
@@ -1173,6 +1515,8 @@ async def private_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
             await result(update, context)
         elif action == "oracle":
             await oracle_panel(update, context)
+        elif action == "rps":
+            await rps_panel(update, context)
         elif action == "draw":
             await draw(update, context)
         elif action == "stop":
@@ -1185,6 +1529,19 @@ async def private_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
     pending = context.user_data.get("pending")
     if pending and pending.startswith("oracle:"):
         await oracle_bet_input(update, context, pending, value)
+    elif pending and pending.startswith("rps_challenge:"):
+        try:
+            await rps_challenge_input(update, context, int(pending.split(":")[1]), value)
+        except (ValueError, IndexError):
+            context.user_data.pop("pending", None)
+            await rps_panel(update, context, t(context, "rps_invalid"))
+    elif pending and pending.startswith("rps_bet:"):
+        try:
+            _, match_text, side_text = pending.split(":")
+            await rps_bet_input(update, context, int(match_text), int(side_text), value)
+        except (ValueError, IndexError):
+            context.user_data.pop("pending", None)
+            await rps_panel(update, context, t(context, "rps_invalid"))
     elif pending:
         await apply_input(update, context, pending, value)
     else:
@@ -1210,6 +1567,11 @@ async def chat_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
 async def oracle_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if await open_game(update, context):
         await oracle_panel(update, context)
+
+
+async def rps_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if await open_game(update, context):
+        await rps_panel(update, context)
 
 
 async def set_date(update: Update, context: ContextTypes.DEFAULT_TYPE):
