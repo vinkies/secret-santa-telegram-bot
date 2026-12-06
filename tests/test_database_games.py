@@ -10,6 +10,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 from bot.database import Database
+from bot.broadcasts import BroadcastStore
 from bot.rps import RpsStore
 
 
@@ -20,6 +21,7 @@ class GameDatabaseTest(unittest.TestCase):
         os.environ["DATABASE_URL"] = os.environ["TEST_DATABASE_URL"]
         cls.db = Database()
         cls.rps = RpsStore(cls.db)
+        cls.broadcasts = BroadcastStore(cls.db)
 
     @classmethod
     def tearDownClass(cls):
@@ -79,6 +81,86 @@ class GameDatabaseTest(unittest.TestCase):
         self.assertIsNone(self.db.claim_draw_notification(self.group_id))
         self.assertTrue(self.db.assign_secret_santas(self.group_id))
         self.assertEqual(self.db.draw_notification_counts(self.group_id, 2), {"pending": 4})
+
+    def test_admin_broadcast_is_idempotent_and_escapes_text(self):
+        from bot.handlers import single_game_handlers as handlers
+
+        self.db.single_game_id = self.group_id
+        key = "a" * 24
+        self.assertEqual(self.broadcasts.create(self.group_id, 102, key, "Привет")[0], "forbidden")
+        self.assertEqual(self.broadcasts.create(self.group_id, 101, key, " ")[0], "invalid")
+        status, broadcast_id, count = self.broadcasts.create(self.group_id, 101, key, "Привет <мир>")
+        self.assertEqual((status, count), ("created", 4))
+        self.assertEqual(self.broadcasts.create(self.group_id, 101, key, "Привет <мир>"),
+                         ("already", broadcast_id, 4))
+        self.assertEqual(self.broadcasts.create(self.group_id, 101, key, "Другой текст")[0], "invalid")
+        bot = SimpleNamespace(send_message=AsyncMock(
+            side_effect=[SimpleNamespace(message_id=n) for n in range(1, 5)]))
+        application = SimpleNamespace(bot=bot, user_data={})
+        with patch.object(handlers, "db", self.db), patch.object(handlers, "broadcasts", self.broadcasts):
+            asyncio.run(handlers.deliver_broadcasts(application))
+            asyncio.run(handlers.deliver_broadcasts(application))
+        self.assertEqual(bot.send_message.await_count, 4)
+        for call in bot.send_message.await_args_list:
+            self.assertIn("Привет &lt;мир&gt;", call.args[1])
+        latest = self.broadcasts.latest_status(self.group_id, 101)
+        self.assertEqual((latest["total"], latest["sent"], latest["pending"]), (4, 4, 0))
+
+    def test_broadcast_retries_and_skips_removed_player(self):
+        self.db.single_game_id = self.group_id
+        status, broadcast_id, count = self.broadcasts.create(self.group_id, 101, "b" * 24, "Объявление")
+        self.assertEqual((status, count), ("created", 4))
+        first = self.broadcasts.claim(self.group_id)
+        self.assertTrue(self.broadcasts.finish(first, error="temporary outage"))
+        with self.db.get_connection() as conn:
+            with conn.cursor() as cursor:
+                cursor.execute("""
+                    UPDATE broadcast_deliveries SET next_attempt_at = CURRENT_TIMESTAMP - INTERVAL '1 second'
+                    WHERE broadcast_id = %s AND recipient_id = %s
+                """, (broadcast_id, first["recipient_id"]))
+                cursor.execute("DELETE FROM participants WHERE group_id = %s AND user_id = 104",
+                               (self.group_id,))
+            conn.commit()
+        again = self.broadcasts.claim(self.group_id)
+        self.assertEqual(again["recipient_id"], first["recipient_id"])
+        self.assertTrue(self.broadcasts.finish(again, message_id=100))
+        self.assertFalse(self.broadcasts.finish(again, message_id=100))
+        bot = SimpleNamespace(send_message=AsyncMock(
+            side_effect=[SimpleNamespace(message_id=n) for n in range(101, 104)]))
+        application = SimpleNamespace(bot=bot, user_data={})
+        from bot.handlers import single_game_handlers as handlers
+        with patch.object(handlers, "db", self.db), patch.object(handlers, "broadcasts", self.broadcasts):
+            asyncio.run(handlers.deliver_broadcasts(application))
+        recipients = [call.args[0] for call in bot.send_message.await_args_list]
+        self.assertNotIn(104, recipients)
+        latest = self.broadcasts.latest_status(self.group_id, 101)
+        self.assertEqual((latest["sent"], latest["cancelled"], latest["pending"]), (3, 1, 0))
+
+    def test_admin_broadcast_button_preview_and_confirmation(self):
+        from bot.handlers import single_game_handlers as handlers
+
+        self.db.single_game_id = self.group_id
+        reply = AsyncMock()
+        update = SimpleNamespace(effective_user=SimpleNamespace(id=101),
+                                 effective_message=SimpleNamespace(reply_text=reply),
+                                 callback_query=None)
+        context = SimpleNamespace(user_data={})
+        game = self.db.get_participating_groups(101)[0]
+        with patch.object(handlers, "db", self.db), patch.object(handlers, "broadcasts", self.broadcasts):
+            asyncio.run(handlers.sync_keyboard(update, context, game, force=True))
+            markup = reply.await_args.kwargs["reply_markup"]
+            self.assertIn("📣 Написать всем", [button.text for row in markup.keyboard for button in row])
+            asyncio.run(handlers.broadcast_prompt(update, context))
+            self.assertEqual(context.user_data["pending"], "broadcast")
+            asyncio.run(handlers.broadcast_preview(update, context, "Проверка рассылки"))
+            token = context.user_data["broadcast_draft"]["token"]
+            self.assertEqual(len(token), 24)
+            self.assertIn("Получат: 4", reply.await_args.args[0])
+            asyncio.run(handlers.broadcast_confirm(update, context, token))
+            self.assertNotIn("broadcast_draft", context.user_data)
+            first_id = self.broadcasts.latest_status(self.group_id, 101)["id"]
+            asyncio.run(handlers.broadcast_confirm(update, context, token))
+            self.assertEqual(self.broadcasts.latest_status(self.group_id, 101)["id"], first_id)
 
     def test_draw_delivery_messages_are_recorded_once(self):
         from bot.handlers import single_game_handlers as handlers
