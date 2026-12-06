@@ -3,6 +3,7 @@
 import html
 import logging
 import asyncio
+import secrets
 from decimal import Decimal
 from datetime import datetime, timedelta, timezone
 
@@ -12,9 +13,10 @@ from telegram.error import BadRequest, Forbidden, NetworkError, RetryAfter
 from telegram.ext import ContextTypes
 
 from bot.compliments import wish_compliment
+from bot.broadcasts import MAX_BROADCAST_LENGTH
 from bot.oracle import cents, money, parse_stake
 from bot.rps import MOVES
-from bot.utils import db, rps
+from bot.utils import db, rps, broadcasts
 
 logger = logging.getLogger(__name__)
 MSK = timezone(timedelta(hours=3))
@@ -96,6 +98,19 @@ COPY = {
         "cancel_button": "Отмена", "back_button": "‹ Назад", "result_button": "🎁 Мой результат",
         "reply_santa": "💬 Ответить Санте",
         "manage_button": "⚙️ Управление", "manage": "⚙️ <b>Управление игрой</b>\n\n📅 Дата: {date}\n💰 Бюджет: {price}\n⏰ Дедлайн готовности: {deadline}\n👥 Готовы: {ready}/{total}\n⏳ Ждём: {pending}\n🚫 Запрещённых пар: {exclusions}",
+        "broadcast_button": "📣 Написать всем", "broadcast_status_button": "📬 Статус рассылки",
+        "broadcast_refresh_button": "🔄 Обновить",
+        "broadcast_prompt": "📣 Напишите сообщение для всех участников игры (до 3000 символов). Сначала покажу его вам для проверки.",
+        "broadcast_invalid": "Нужен непустой текст длиной до 3000 символов. Отправьте другой текст или нажмите «Отмена».",
+        "broadcast_preview": "📣 <b>Предпросмотр рассылки</b>\n\n{body}\n\nПолучат: {count} участников. Отправить?",
+        "broadcast_confirm_button": "📨 Отправить всем",
+        "broadcast_queued": "📨 Рассылка №{id} поставлена в очередь для {count} участников.",
+        "broadcast_already": "Эта рассылка уже поставлена в очередь. Повторных сообщений не будет.",
+        "broadcast_stale": "Предпросмотр устарел. Создайте сообщение заново.",
+        "broadcast_error": "Не удалось создать рассылку. Попробуйте позже.",
+        "broadcast_empty": "Рассылок пока нет.",
+        "broadcast_status": "📬 <b>Рассылка №{id}</b>\n\nПолучателей: {total}\nПринято Telegram: {sent}\nОжидают отправки: {pending}\nНе доставлено: {failed}\nУже не в игре: {cancelled}",
+        "broadcast_header": "📣 <b>Сообщение от организатора</b>\n\n{body}",
         "pending_names": "Ещё не готовы:",
         "deadline_button": "⏰ Дедлайн", "deadline_prompt": "Напишите дедлайн готовности в формате ДД.ММ.ГГГГ ЧЧ:ММ (МСК). Он запускает напоминания, но не закрывает вступление. Для удаления напишите «убрать».",
         "deadline_saved": "✅ Дедлайн сохранён: {deadline} МСК.", "deadline_cleared": "✅ Дедлайн удалён.",
@@ -244,6 +259,19 @@ COPY = {
         "cancel_button": "Cancel", "back_button": "‹ Back", "result_button": "🎁 My result",
         "reply_santa": "💬 Reply to Santa",
         "manage_button": "⚙️ Manage", "manage": "⚙️ <b>Manage game</b>\n\n📅 Date: {date}\n💰 Budget: {price}\n⏰ Ready deadline: {deadline}\n👥 Ready: {ready}/{total}\n⏳ Waiting: {pending}\n🚫 Excluded pairs: {exclusions}",
+        "broadcast_button": "📣 Message everyone", "broadcast_status_button": "📬 Delivery status",
+        "broadcast_refresh_button": "🔄 Refresh",
+        "broadcast_prompt": "📣 Send a message for every player (up to 3000 characters). You will see a preview before sending.",
+        "broadcast_invalid": "Send nonempty text up to 3000 characters, or tap Cancel.",
+        "broadcast_preview": "📣 <b>Broadcast preview</b>\n\n{body}\n\nRecipients: {count}. Send it?",
+        "broadcast_confirm_button": "📨 Send to everyone",
+        "broadcast_queued": "📨 Broadcast #{id} queued for {count} players.",
+        "broadcast_already": "This broadcast was already queued. It will not be sent twice.",
+        "broadcast_stale": "This preview expired. Compose the message again.",
+        "broadcast_error": "Could not create the broadcast. Try again later.",
+        "broadcast_empty": "No broadcasts yet.",
+        "broadcast_status": "📬 <b>Broadcast #{id}</b>\n\nRecipients: {total}\nAccepted by Telegram: {sent}\nWaiting: {pending}\nUndelivered: {failed}\nNo longer in the game: {cancelled}",
+        "broadcast_header": "📣 <b>Message from the organizer</b>\n\n{body}",
         "pending_names": "Still pending:",
         "deadline_button": "⏰ Deadline", "deadline_prompt": "Send the ready deadline as DD.MM.YYYY HH:MM (Moscow time). It triggers reminders but does not close registration. Send ‘remove’ to clear it.",
         "deadline_saved": "✅ Deadline saved: {deadline} Moscow time.", "deadline_cleared": "✅ Deadline removed.",
@@ -376,6 +404,7 @@ async def sync_keyboard(update, context, game, force=False):
     if admin:
         rows.append([t(context, "stop_button" if game[4] else "draw_button"),
                      t(context, "manage_button")])
+        rows.append([t(context, "broadcast_button")])
     if not has_assignment:
         rows.append([t(context, "oracle_button"), t(context, "rps_button")])
     signature = (lang(context), bool(game[4]), bool(game[6]), has_assignment, admin)
@@ -445,6 +474,8 @@ async def admin_panel(update, context):
             [button(context, "deadline_button", "deadline"), button(context, "exclude_button", "exclude")],
             [button(context, "stop_button" if group[5] else "draw_button",
                     "stop" if group[5] else "draw")],
+            [button(context, "broadcast_button", "broadcast"),
+             button(context, "broadcast_status_button", "broadcast_status")],
             [button(context, "back_button", "card")]]
     if group[5]:
         oracle_state = db.get_oracle_state(game_id(), update.effective_user.id)
@@ -477,6 +508,7 @@ async def open_game(update, context):
 
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     context.user_data.pop("pending", None)
+    context.user_data.pop("broadcast_draft", None)
     if await open_game(update, context):
         await card(update, context, force_keyboard=True)
 
@@ -514,6 +546,7 @@ async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 async def cancel_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     context.user_data.pop("pending", None)
+    context.user_data.pop("broadcast_draft", None)
     if await open_game(update, context):
         await card(update, context)
 
@@ -1094,6 +1127,114 @@ async def notify_all(context, key):
             logger.warning("Could not notify player %s: %s", person[0], exc)
 
 
+async def broadcast_prompt(update, context):
+    if not is_admin(update.effective_user.id):
+        await card(update, context, t(context, "admin_only"))
+        return
+    context.user_data.pop("broadcast_draft", None)
+    context.user_data["pending"] = "broadcast"
+    await render(update, t(context, "broadcast_prompt"),
+                 [[button(context, "cancel_button", "broadcast_cancel")]])
+
+
+async def broadcast_preview(update, context, value):
+    if not is_admin(update.effective_user.id):
+        context.user_data.pop("pending", None)
+        await card(update, context, t(context, "admin_only"))
+        return
+    body = value.strip()
+    if not body or len(body) > MAX_BROADCAST_LENGTH:
+        await update.effective_message.reply_text(t(context, "broadcast_invalid"))
+        return
+    count = len(db.get_room_participants(game_id()))
+    if not count:
+        await card(update, context, t(context, "broadcast_error"))
+        return
+    token = secrets.token_hex(12)
+    context.user_data.pop("pending", None)
+    context.user_data["broadcast_draft"] = {"token": token, "body": body}
+    await render(update, t(context, "broadcast_preview", body=html.escape(body), count=count),
+                 [[InlineKeyboardButton(t(context, "broadcast_confirm_button"),
+                                        callback_data=f"ui:broadcast_confirm:{token}")],
+                  [button(context, "cancel_button", "broadcast_cancel")]])
+
+
+async def broadcast_confirm(update, context, token):
+    if not is_admin(update.effective_user.id):
+        await card(update, context, t(context, "admin_only"))
+        return
+    draft = context.user_data.get("broadcast_draft")
+    if not draft or draft["token"] != token:
+        await render(update, t(context, "broadcast_stale"),
+                     [[button(context, "broadcast_button", "broadcast")]])
+        return
+    status, broadcast_id, count = broadcasts.create(game_id(), update.effective_user.id,
+                                                     token, draft["body"])
+    if status in ("created", "already"):
+        context.user_data.pop("broadcast_draft", None)
+        await render(update, t(context, "broadcast_queued" if status == "created" else "broadcast_already",
+                                id=broadcast_id, count=count),
+                     [[button(context, "broadcast_status_button", "broadcast_status")],
+                      [button(context, "back_button", "manage")]])
+    else:
+        await render(update, t(context, "broadcast_error"),
+                     [[button(context, "back_button", "manage")]])
+
+
+async def broadcast_status(update, context):
+    if not is_admin(update.effective_user.id):
+        await card(update, context, t(context, "admin_only"))
+        return
+    latest = broadcasts.latest_status(game_id(), update.effective_user.id)
+    text = t(context, "broadcast_status", **latest) if latest else t(context, "broadcast_empty")
+    try:
+        await render(update, text,
+                     [[button(context, "broadcast_refresh_button", "broadcast_status")],
+                      [button(context, "broadcast_button", "broadcast")],
+                      [button(context, "back_button", "manage")]])
+    except BadRequest as exc:
+        if "Message is not modified" not in str(exc):
+            raise
+
+
+async def deliver_broadcasts(application, limit=30):
+    accepted = 0
+    for _ in range(limit):
+        delivery = broadcasts.claim(game_id())
+        if not delivery:
+            break
+        recipient_id = delivery["recipient_id"]
+        if not broadcasts.recipient_active(game_id(), recipient_id):
+            broadcasts.finish(delivery, cancelled=True)
+            continue
+        user_lang = application.user_data.get(recipient_id, {}).get("lang", "ru")
+        copy = COPY[user_lang if user_lang in COPY else "ru"]
+        message = copy["broadcast_header"].format(body=html.escape(delivery["body"]))
+        try:
+            sent = await application.bot.send_message(recipient_id, message, parse_mode=ParseMode.HTML)
+            broadcasts.finish(delivery, message_id=sent.message_id)
+            accepted += 1
+        except (Forbidden, BadRequest) as exc:
+            broadcasts.finish(delivery, error=exc, permanent=True)
+            logger.warning("Broadcast %s permanently failed for player %s: %s",
+                           delivery["broadcast_id"], recipient_id, exc)
+        except Exception as exc:
+            broadcasts.finish(delivery, error=exc)
+            logger.warning("Broadcast %s will be retried for player %s: %s",
+                           delivery["broadcast_id"], recipient_id, exc)
+    if accepted:
+        logger.info("Broadcast messages accepted by Telegram: %s", accepted)
+
+
+async def broadcast_loop(application):
+    while True:
+        try:
+            await deliver_broadcasts(application)
+        except Exception:
+            logger.exception("Broadcast delivery failed")
+        await asyncio.sleep(10)
+
+
 async def deliver_draw_notifications(application, limit=50):
     """Send persisted draw notices and retry transient Telegram errors."""
     delivered = 0
@@ -1499,6 +1640,16 @@ async def ui_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await reveal_oracle(update, context, confirm=True)
     elif action.startswith("rps"):
         await rps_callback(update, context, action, parts)
+    elif action == "broadcast":
+        await broadcast_prompt(update, context)
+    elif action == "broadcast_confirm":
+        await broadcast_confirm(update, context, parts[2] if len(parts) > 2 else "")
+    elif action == "broadcast_status":
+        await broadcast_status(update, context)
+    elif action == "broadcast_cancel":
+        context.user_data.pop("pending", None)
+        context.user_data.pop("broadcast_draft", None)
+        await card(update, context)
     elif action == "manage":
         await admin_panel(update, context)
     elif action == "exclude":
@@ -1544,6 +1695,7 @@ async def ui_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await render(update, t(context, "help"), [[button(context, "back_button", "card")]])
     else:
         context.user_data.pop("pending", None)
+        context.user_data.pop("broadcast_draft", None)
         await card(update, context)
 
 
@@ -1556,15 +1708,20 @@ async def private_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
                t(context, "kb_santa"): "message", t(context, "oracle_button"): "oracle",
                t(context, "rps_button"): "rps",
                t(context, "draw_button"): "draw", t(context, "stop_button"): "stop",
-               t(context, "manage_button"): "manage", "🎲 Жеребьёвка": "draw",
+               t(context, "manage_button"): "manage",
+               t(context, "broadcast_button"): "broadcast", "🎲 Жеребьёвка": "draw",
                "Создать комнату 🛠️": "card", "Войти в комнату 🚪": "card",
                "Мои комнаты 🎁": "card", "Кто в комнате 👥": "roster",
                "Ссылка на комнату 🔗": "card", "Мой ник 🎭": "nick"}
     action = actions.get(value)
     if action:
         context.user_data.pop("pending", None)
+        if action != "broadcast":
+            context.user_data.pop("broadcast_draft", None)
         if action in ("wish", "nick", "message", "message_recipient"):
             await prompt(update, context, action)
+        elif action == "broadcast":
+            await broadcast_prompt(update, context)
         elif action == "ready":
             await mark_ready(update, context)
         elif action == "roster":
@@ -1600,6 +1757,8 @@ async def private_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
         except (ValueError, IndexError):
             context.user_data.pop("pending", None)
             await rps_panel(update, context, t(context, "rps_invalid"))
+    elif pending == "broadcast":
+        await broadcast_preview(update, context, value)
     elif pending:
         await apply_input(update, context, pending, value)
     else:

@@ -157,6 +157,36 @@ class Database:
                     WHERE status IN ('pending', 'sending')
                 """)
                 cursor.execute("""
+                    CREATE TABLE IF NOT EXISTS broadcasts (
+                        id BIGSERIAL PRIMARY KEY,
+                        group_id BIGINT NOT NULL REFERENCES groups(group_id) ON DELETE CASCADE,
+                        admin_id BIGINT NOT NULL,
+                        request_key TEXT NOT NULL,
+                        body TEXT NOT NULL CHECK (char_length(body) BETWEEN 1 AND 3000),
+                        created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                        UNIQUE (group_id, request_key)
+                    )
+                """)
+                cursor.execute("""
+                    CREATE TABLE IF NOT EXISTS broadcast_deliveries (
+                        broadcast_id BIGINT NOT NULL REFERENCES broadcasts(id) ON DELETE CASCADE,
+                        recipient_id BIGINT NOT NULL,
+                        status TEXT NOT NULL DEFAULT 'pending'
+                            CHECK (status IN ('pending', 'sending', 'sent', 'failed', 'cancelled')),
+                        attempts INTEGER NOT NULL DEFAULT 0,
+                        next_attempt_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                        telegram_message_id BIGINT,
+                        last_error TEXT,
+                        sent_at TIMESTAMPTZ,
+                        PRIMARY KEY (broadcast_id, recipient_id)
+                    )
+                """)
+                cursor.execute("""
+                    CREATE INDEX IF NOT EXISTS broadcast_deliveries_due_idx
+                    ON broadcast_deliveries (next_attempt_at, broadcast_id)
+                    WHERE status IN ('pending', 'sending')
+                """)
+                cursor.execute("""
                     CREATE TABLE IF NOT EXISTS chat_messages (
                         id BIGSERIAL PRIMARY KEY,
                         group_id BIGINT NOT NULL REFERENCES groups(group_id) ON DELETE CASCADE,
