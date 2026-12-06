@@ -172,6 +172,10 @@ COPY = {
         "rps_betting_notice": "🎟 <b>Дуэль #{id}: ставки открыты до результата</b>\n\n{challenger} против {opponent}. Ставка каждого: ${stake}. Зрители могут угадать победителя и поставить из общего кошелька. Ходы игроков начнутся через 60 секунд; ставки принимаются до окончания боя.",
         "rps_bet_button": "🎟 Поставить на {name}",
         "rps_bet_saved": "✅ Ставка зрителя сохранена.", "rps_bet_removed": "✅ Ставка зрителя отменена.",
+        "rps_bet_unchanged": "Ставка не изменилась.",
+        "rps_bets_heading": "\n\n🎟 <b>Ставки зрителей</b>",
+        "rps_bet_row": "\n• {bettor} — ${amount} на {side}",
+        "rps_bets_empty": "\n\n🎟 Ставок зрителей не было.",
         "rps_active_notice": "✊ Дуэль #{id}: выберите камень, ножницы или бумагу. Ставки зрителей открыты до результата, ходы увидят только после выбора обоих игроков.",
         "rps_moved": "✅ Ход сохранён. Ждём соперника.",
         "rps_result_notice": "🏁 <b>Дуэль #{id} завершена</b>\n\n{challenger}: {challenger_move}\n{opponent}: {opponent_move}\n\n{result}\nСтавка игроков: ${stake}. Зрители, угадавшие победителя, получили двойную ставку; при ничьей всем вернули деньги.",
@@ -337,6 +341,10 @@ COPY = {
         "rps_betting_notice": "🎟 <b>Duel #{id}: bets open until the result</b>\n\n{challenger} versus {opponent}. Each stakes ${stake}. Spectators can bet on a winner from their shared wallet. Moves start after 60 seconds; bets stay open until the duel ends.",
         "rps_bet_button": "🎟 Bet on {name}",
         "rps_bet_saved": "✅ Spectator bet saved.", "rps_bet_removed": "✅ Spectator bet removed.",
+        "rps_bet_unchanged": "Your bet did not change.",
+        "rps_bets_heading": "\n\n🎟 <b>Spectator bets</b>",
+        "rps_bet_row": "\n• {bettor} — ${amount} on {side}",
+        "rps_bets_empty": "\n\n🎟 No spectator bets were placed.",
         "rps_active_notice": "✊ Duel #{id}: choose rock, paper or scissors. Spectator bets stay open until the result; moves stay hidden until both players choose.",
         "rps_moved": "✅ Move saved. Waiting for your opponent.",
         "rps_result_notice": "🏁 <b>Duel #{id} finished</b>\n\n{challenger}: {challenger_move}\n{opponent}: {opponent_move}\n\n{result}\nPlayer stake: ${stake}. Correct spectator bets paid 2×; ties refunded everyone.",
@@ -867,6 +875,21 @@ def rps_bet_result(copy, match, bet):
     return copy["rps_bet_lost"].format(stake=rps_amount(stake))
 
 
+def rps_bets_summary(copy, match):
+    """Reveal the final spectator stakes only after the duel closes."""
+    if match["status"] not in ("resolved", "expired"):
+        return ""
+    bets = rps.get_bets(match["id"])
+    if not bets:
+        return copy["rps_bets_empty"]
+    text = copy["rps_bets_heading"]
+    for bet in bets:
+        text += copy["rps_bet_row"].format(bettor=rps_person(bet["bettor_id"]),
+                                            amount=rps_amount(bet["amount_cents"]),
+                                            side=rps_person(bet["side_id"]))
+    return text
+
+
 async def rps_panel(update, context, note=None):
     user_id = update.effective_user.id
     balance = db.get_wallet_balance(game_id(), user_id)
@@ -959,6 +982,7 @@ async def rps_match_panel(update, context, match_id, note=None):
         personal_result = rps_bet_result(COPY[lang(context)], match, bet)
         if personal_result:
             text += "\n\n" + personal_result
+    text += rps_bets_summary(COPY[lang(context)], match)
     if match["status"] == "resolved":
         victor = match["winner_id"]
         result_text = t(context, "rps_win", name=rps_person(victor)) if victor else t(context, "rps_tie")
@@ -1021,6 +1045,9 @@ async def rps_bet_input(update, context, match_id, side_id, value):
     if status in ("saved", "removed"):
         context.user_data.pop("pending", None)
         await rps_match_panel(update, context, match_id, t(context, "rps_bet_" + status))
+    elif status == "already":
+        context.user_data.pop("pending", None)
+        await rps_match_panel(update, context, match_id, t(context, "rps_bet_unchanged"))
     elif status == "closed":
         context.user_data.pop("pending", None)
         await rps_match_panel(update, context, match_id, t(context, "rps_bet_closed"))
@@ -1053,6 +1080,7 @@ async def rps_notify(application, match_id, key, all_players=False):
         else:
             body = copy[key].format(id=match_id)
         if key in ("rps_result_notice", "rps_expired_notice"):
+            body += rps_bets_summary(copy, match)
             personal_result = rps_bet_result(copy, match, rps.get_bet(match_id, person[0]))
             if personal_result:
                 body += "\n\n" + personal_result
