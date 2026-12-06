@@ -136,6 +136,27 @@ class Database:
                     )
                 """)
                 cursor.execute("""
+                    CREATE TABLE IF NOT EXISTS draw_notifications (
+                        group_id BIGINT NOT NULL REFERENCES groups(group_id) ON DELETE CASCADE,
+                        draw_generation BIGINT NOT NULL,
+                        user_id BIGINT NOT NULL,
+                        was_ready BOOLEAN NOT NULL,
+                        status TEXT NOT NULL DEFAULT 'pending'
+                            CHECK (status IN ('pending', 'sending', 'sent', 'failed', 'cancelled')),
+                        attempts INTEGER NOT NULL DEFAULT 0,
+                        next_attempt_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                        telegram_message_id BIGINT,
+                        last_error TEXT,
+                        sent_at TIMESTAMPTZ,
+                        PRIMARY KEY (group_id, draw_generation, user_id)
+                    )
+                """)
+                cursor.execute("""
+                    CREATE INDEX IF NOT EXISTS draw_notifications_due_idx
+                    ON draw_notifications (next_attempt_at, group_id)
+                    WHERE status IN ('pending', 'sending')
+                """)
+                cursor.execute("""
                     CREATE TABLE IF NOT EXISTS chat_messages (
                         id BIGSERIAL PRIMARY KEY,
                         group_id BIGINT NOT NULL REFERENCES groups(group_id) ON DELETE CASCADE,
@@ -796,10 +817,19 @@ class Database:
                         )
 
                     # Mark group as assigned
-                    cursor.execute(
-                        "UPDATE groups SET is_assigned = TRUE, draw_generation = draw_generation + 1, oracle_revealed = FALSE WHERE group_id = %s",
-                        (group_id,)
-                    )
+                    cursor.execute("""
+                        UPDATE groups SET is_assigned = TRUE,
+                            draw_generation = draw_generation + 1, oracle_revealed = FALSE
+                        WHERE group_id = %s RETURNING draw_generation
+                    """, (group_id,))
+                    generation = cursor.fetchone()[0]
+                    if group_id == self.single_game_id:
+                        cursor.execute("""
+                            INSERT INTO draw_notifications (group_id, draw_generation, user_id, was_ready)
+                            SELECT group_id, %s, user_id, ready FROM participants
+                            WHERE group_id = %s
+                            ON CONFLICT DO NOTHING
+                        """, (generation, group_id))
 
                     conn.commit()
                     logger.info(f"Secret Santas assigned for group {group_id}")
@@ -835,11 +865,82 @@ class Database:
                             """, (cents(total), game_id, bettor_id))
                     cursor.execute("UPDATE participants SET assigned_to = NULL WHERE group_id = %s", (game_id,))
                     cursor.execute("UPDATE groups SET is_assigned = FALSE, oracle_revealed = FALSE WHERE group_id = %s", (game_id,))
+                    cursor.execute("""
+                        UPDATE draw_notifications SET status = 'cancelled'
+                        WHERE group_id = %s AND draw_generation = %s
+                          AND status IN ('pending', 'sending')
+                    """, (game_id, row[2]))
                     conn.commit()
                     return True
         except psycopg.Error as exc:
             logger.error("Could not reset single game draw: %s", exc)
             return False
+
+    def claim_draw_notification(self, group_id: int):
+        """Reserve one due draw notice; an interrupted send becomes due again."""
+        with self.get_connection() as conn:
+            with conn.cursor(row_factory=dict_row) as cursor:
+                cursor.execute("""
+                    WITH due AS (
+                        SELECT n.group_id, n.draw_generation, n.user_id
+                        FROM draw_notifications n JOIN groups g USING (group_id)
+                        WHERE n.group_id = %s AND g.is_assigned = TRUE
+                          AND g.draw_generation = n.draw_generation
+                          AND n.status IN ('pending', 'sending')
+                          AND n.next_attempt_at <= CURRENT_TIMESTAMP
+                        ORDER BY n.next_attempt_at, n.user_id
+                        FOR UPDATE OF n SKIP LOCKED LIMIT 1
+                    )
+                    UPDATE draw_notifications n SET status = 'sending',
+                        attempts = n.attempts + 1,
+                        next_attempt_at = CURRENT_TIMESTAMP + INTERVAL '60 seconds'
+                    FROM due
+                    WHERE n.group_id = due.group_id
+                      AND n.draw_generation = due.draw_generation
+                      AND n.user_id = due.user_id
+                    RETURNING n.group_id, n.draw_generation, n.user_id,
+                              n.was_ready, n.attempts
+                """, (group_id,))
+                notice = cursor.fetchone()
+            conn.commit()
+            return notice
+
+    def finish_draw_notification(self, notice, message_id=None, error=None, permanent=False):
+        """Record Telegram's response for this exact send attempt."""
+        with self.get_connection() as conn:
+            with conn.cursor() as cursor:
+                if error is None:
+                    cursor.execute("""
+                        UPDATE draw_notifications SET status = 'sent',
+                            telegram_message_id = %s, sent_at = CURRENT_TIMESTAMP,
+                            last_error = NULL
+                        WHERE group_id = %s AND draw_generation = %s AND user_id = %s
+                          AND status = 'sending' AND attempts = %s
+                    """, (message_id, notice['group_id'], notice['draw_generation'],
+                          notice['user_id'], notice['attempts']))
+                else:
+                    delay = min(3600, 30 * 2 ** min(notice['attempts'] - 1, 7))
+                    cursor.execute("""
+                        UPDATE draw_notifications SET status = %s,
+                            next_attempt_at = CURRENT_TIMESTAMP + make_interval(secs => %s),
+                            last_error = %s
+                        WHERE group_id = %s AND draw_generation = %s AND user_id = %s
+                          AND status = 'sending' AND attempts = %s
+                    """, ('failed' if permanent else 'pending', delay, str(error)[:300],
+                          notice['group_id'], notice['draw_generation'], notice['user_id'],
+                          notice['attempts']))
+                changed = cursor.rowcount > 0
+            conn.commit()
+            return changed
+
+    def draw_notification_counts(self, group_id: int, generation: int):
+        with self.get_connection() as conn:
+            with conn.cursor() as cursor:
+                cursor.execute("""
+                    SELECT status, count(*) FROM draw_notifications
+                    WHERE group_id = %s AND draw_generation = %s GROUP BY status
+                """, (group_id, generation))
+                return dict(cursor.fetchall())
 
     def get_oracle_state(self, group_id: int, user_id: int):
         try:

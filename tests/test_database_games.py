@@ -2,8 +2,12 @@
 
 import os
 import secrets
+import sys
 import unittest
+import asyncio
 from decimal import Decimal
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, patch
 
 from bot.database import Database
 from bot.rps import RpsStore
@@ -20,6 +24,8 @@ class GameDatabaseTest(unittest.TestCase):
     @classmethod
     def tearDownClass(cls):
         cls.db.pool.close()
+        if "bot.utils" in sys.modules:
+            sys.modules["bot.utils"].db.pool.close()
 
     def setUp(self):
         self.group_id = -secrets.randbelow(10**15) - 1
@@ -32,10 +38,63 @@ class GameDatabaseTest(unittest.TestCase):
             conn.commit()
 
     def tearDown(self):
+        self.db.single_game_id = None
         with self.db.get_connection() as conn:
             with conn.cursor() as cursor:
                 cursor.execute("DELETE FROM groups WHERE group_id = %s", (self.group_id,))
             conn.commit()
+
+    def test_draw_notices_cover_all_players_and_cancel_stale_delivery(self):
+        self.db.single_game_id = self.group_id
+        with self.db.get_connection() as conn:
+            with conn.cursor() as cursor:
+                cursor.execute("""
+                    UPDATE participants SET ready = FALSE
+                    WHERE group_id = %s AND user_id = 104
+                """, (self.group_id,))
+            conn.commit()
+        self.assertTrue(self.db.assign_secret_santas(self.group_id))
+        self.assertEqual(self.db.draw_notification_counts(self.group_id, 1), {"pending": 4})
+        first = self.db.claim_draw_notification(self.group_id)
+        self.assertIsNotNone(first)
+        self.assertTrue(self.db.finish_draw_notification(first, message_id=123))
+        self.assertFalse(self.db.finish_draw_notification(first, message_id=123))
+        notices = []
+        while notice := self.db.claim_draw_notification(self.group_id):
+            notices.append(notice)
+            self.db.finish_draw_notification(notice, error="temporary failure")
+        self.assertEqual(len(notices), 3)
+        self.assertIn(False, [first["was_ready"], *(n["was_ready"] for n in notices)])
+        self.assertTrue(self.db.reset_single_game_draw(101))
+        self.assertEqual(self.db.draw_notification_counts(self.group_id, 1),
+                         {"sent": 1, "cancelled": 3})
+        self.assertIsNone(self.db.claim_draw_notification(self.group_id))
+        self.assertTrue(self.db.assign_secret_santas(self.group_id))
+        self.assertEqual(self.db.draw_notification_counts(self.group_id, 2), {"pending": 4})
+
+    def test_draw_delivery_messages_are_recorded_once(self):
+        from bot.handlers import single_game_handlers as handlers
+
+        self.db.single_game_id = self.group_id
+        with self.db.get_connection() as conn:
+            with conn.cursor() as cursor:
+                cursor.execute("""
+                    UPDATE participants SET ready = FALSE
+                    WHERE group_id = %s AND user_id = 104
+                """, (self.group_id,))
+            conn.commit()
+        self.assertTrue(self.db.assign_secret_santas(self.group_id))
+        bot = SimpleNamespace(send_message=AsyncMock(
+            side_effect=[SimpleNamespace(message_id=n) for n in range(1, 5)]))
+        application = SimpleNamespace(bot=bot, user_data={})
+        with patch.object(handlers, "db", self.db):
+            asyncio.run(handlers.deliver_draw_notifications(application))
+            asyncio.run(handlers.deliver_draw_notifications(application))
+        self.assertEqual(bot.send_message.await_count, 4)
+        calls = {call.args[0]: call.args[1] for call in bot.send_message.await_args_list}
+        self.assertIn("узнать, кому дарить", calls[101])
+        self.assertIn("не в этом раунде", calls[104])
+        self.assertEqual(self.db.draw_notification_counts(self.group_id, 1), {"sent": 4})
 
     def close_betting(self, match_id):
         with self.db.get_connection() as conn:
