@@ -10,6 +10,7 @@ from decimal import Decimal
 
 from bot.matching import make_assignments
 from bot.oracle import MAX_STAKE, cents
+from bot.activity import install_activity_schema
 
 logger = logging.getLogger(__name__)
 PLAYER_EMOJIS = (
@@ -325,6 +326,8 @@ class Database:
                     )
                 """)
                 cursor.execute("CREATE INDEX IF NOT EXISTS rps_matches_group_status_idx ON rps_matches (group_id, status, created_at DESC)")
+
+                install_activity_schema(cursor)
 
                 conn.commit()
                 logger.info("Database tables initialized")
