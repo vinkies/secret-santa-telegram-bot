@@ -150,9 +150,9 @@ class RpsStore:
                     if not match or match["status"] != "pending":
                         return "closed"
                     if match["expires_at"] <= datetime.now(timezone.utc):
-                        cursor.execute("UPDATE rps_matches SET status = 'expired' WHERE id = %s", (match_id,))
+                        cursor.execute("UPDATE rps_matches SET status = 'expired', resolved_at = CURRENT_TIMESTAMP WHERE id = %s", (match_id,))
                         conn.commit()
-                        return "expired"
+                        return "invite_expired"
                     if user_id != match["opponent_id"]:
                         return "forbidden"
                     if not accept:
@@ -176,7 +176,7 @@ class RpsStore:
                     cursor.execute("""
                         UPDATE rps_matches SET status = 'betting',
                             betting_until = CURRENT_TIMESTAMP + INTERVAL '60 seconds',
-                            expires_at = CURRENT_TIMESTAMP + INTERVAL '24 hours'
+                            expires_at = CURRENT_TIMESTAMP + INTERVAL '1 hour'
                         WHERE id = %s
                     """, (match_id,))
                     conn.commit()
@@ -327,23 +327,25 @@ class RpsStore:
                         SELECT * FROM rps_matches WHERE group_id = %s AND (
                             (status = 'pending' AND expires_at <= CURRENT_TIMESTAMP) OR
                             (status = 'betting' AND betting_until <= CURRENT_TIMESTAMP) OR
-                            (status = 'active' AND expires_at <= CURRENT_TIMESTAMP))
+                            (status IN ('betting', 'active') AND expires_at <= CURRENT_TIMESTAMP))
                         ORDER BY id FOR UPDATE
                     """, (group_id,))
                     for match in cursor.fetchall():
-                        if match["status"] == "pending":
+                        if match["expires_at"] <= datetime.now(timezone.utc):
+                            if match["status"] != "pending":
+                                self._refund(cursor, match)
                             status = "expired"
-                        elif match["status"] == "betting":
-                            status = "active"
+                            event_status = "invite_expired" if match["status"] == "pending" else "expired"
                         else:
-                            self._refund(cursor, match)
-                            status = "expired"
+                            status = "active"
+                            event_status = "active"
                         cursor.execute("""
                             UPDATE rps_matches SET status = %s,
                                 resolved_at = CASE WHEN %s = 'expired' THEN CURRENT_TIMESTAMP ELSE resolved_at END
                             WHERE id = %s
                         """, (status, status, match["id"]))
-                        events.append((match["id"], status, match["challenger_id"], match["opponent_id"]))
+                        events.append((match["id"], event_status,
+                                       match["challenger_id"], match["opponent_id"]))
                     conn.commit()
                     return events
         except psycopg.Error as exc:

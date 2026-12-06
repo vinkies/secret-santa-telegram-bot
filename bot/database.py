@@ -330,7 +330,7 @@ class Database:
                         opponent_move TEXT CHECK (opponent_move IN ('rock', 'paper', 'scissors')),
                         winner_id BIGINT,
                         betting_until TIMESTAMPTZ,
-                        expires_at TIMESTAMPTZ NOT NULL DEFAULT (CURRENT_TIMESTAMP + INTERVAL '24 hours'),
+                        expires_at TIMESTAMPTZ NOT NULL DEFAULT (CURRENT_TIMESTAMP + INTERVAL '1 hour'),
                         created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
                         resolved_at TIMESTAMPTZ,
                         CHECK (challenger_id <> opponent_id)
@@ -348,6 +348,23 @@ class Database:
                     )
                 """)
                 cursor.execute("CREATE INDEX IF NOT EXISTS rps_matches_group_status_idx ON rps_matches (group_id, status, created_at DESC)")
+                cursor.execute("""
+                    ALTER TABLE rps_matches ALTER COLUMN expires_at
+                    SET DEFAULT (CURRENT_TIMESTAMP + INTERVAL '1 hour')
+                """)
+                cursor.execute("""
+                    UPDATE rps_matches SET expires_at = CASE
+                        WHEN status = 'pending' THEN created_at + INTERVAL '1 hour'
+                        ELSE COALESCE(betting_until + INTERVAL '59 minutes',
+                                      created_at + INTERVAL '1 hour')
+                    END
+                    WHERE status IN ('pending', 'betting', 'active')
+                      AND expires_at > CASE
+                          WHEN status = 'pending' THEN created_at + INTERVAL '1 hour'
+                          ELSE COALESCE(betting_until + INTERVAL '59 minutes',
+                                        created_at + INTERVAL '1 hour')
+                      END
+                """)
 
                 install_activity_schema(cursor)
 
