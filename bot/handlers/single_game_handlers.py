@@ -8,7 +8,7 @@ from datetime import datetime, timedelta, timezone
 
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, ReplyKeyboardMarkup, ReplyKeyboardRemove, ReplyParameters, Update
 from telegram.constants import ParseMode
-from telegram.error import NetworkError, RetryAfter
+from telegram.error import BadRequest, Forbidden, NetworkError, RetryAfter
 from telegram.ext import ContextTypes
 
 from bot.compliments import wish_compliment
@@ -73,10 +73,12 @@ COPY = {
         "ready_notice": "✅ {person} теперь готов к игре.",
         "draw_confirm": "Провести жеребьёвку для {count} готовых участников? После этого вступление закроется.",
         "draw_few": "Для жеребьёвки нужны хотя бы два готовых участника.",
-        "draw_done": "✅ Жеребьёвка проведена. Участники получили уведомления.",
+        "draw_done": "✅ Жеребьёвка проведена. Уведомления участникам отправляются.",
         "draw_already": "Жеребьёвка уже проведена.",
         "draw_error": "Не удалось провести жеребьёвку.",
         "draw_notice": "🎲 Жеребьёвка прошла. Нажмите кнопку, чтобы узнать, кому дарить подарок.",
+        "draw_missed_notice": "🎲 Жеребьёвка прошла. Вы пока не в этом раунде: до старта не было отметки «Готово». После остановки игры админ может провести новую жеребьёвку.",
+        "draw_notice_status": "\n\n📨 Оповещения: {sent}/{total} приняты Telegram, {pending} в очереди, {failed} не доставлены.",
         "stop_confirm": "⚠️ Остановить игру и отменить жеребьёвку? Назначения в базе будут удалены, но уже полученные сообщения останутся у участников в Telegram. После остановки можно провести новую жеребьёвку.",
         "stop_done": "⏸ Игра остановлена. Назначения отменены; участники и пожелания сохранены. Можно провести новую жеребьёвку.",
         "stop_error": "Не удалось остановить игру. Возможно, жеребьёвка уже отменена.",
@@ -220,10 +222,12 @@ COPY = {
         "ready_notice": "✅ {person} is now ready to play.",
         "draw_confirm": "Run the draw for {count} ready players? Registration will then close.",
         "draw_few": "At least two ready players are needed for the draw.",
-        "draw_done": "✅ Draw complete. Players were notified.",
+        "draw_done": "✅ Draw complete. Player notifications are being sent.",
         "draw_already": "The draw is already complete.",
         "draw_error": "Could not run the draw.",
         "draw_notice": "🎲 The draw is complete. Tap the button to see your recipient.",
+        "draw_missed_notice": "🎲 The draw is complete. You are not in this round because you did not tap Done before it started. The admin can stop the game and run a new draw.",
+        "draw_notice_status": "\n\n📨 Notifications: {sent}/{total} accepted by Telegram, {pending} queued, {failed} undelivered.",
         "stop_confirm": "⚠️ Stop the game and cancel the draw? Assignments will be removed from the database, but messages already sent in Telegram will remain. You can run a new draw afterward.",
         "stop_done": "⏸ Game stopped. Assignments canceled; players and wishes kept. You can run a new draw.",
         "stop_error": "Could not stop the game. The draw may already be canceled.",
@@ -444,6 +448,13 @@ async def admin_panel(update, context):
             [button(context, "back_button", "card")]]
     if group[5]:
         oracle_state = db.get_oracle_state(game_id(), update.effective_user.id)
+        if oracle_state:
+            counts = db.draw_notification_counts(game_id(), oracle_state["draw_generation"])
+            if counts:
+                text += t(context, "draw_notice_status", sent=counts.get("sent", 0),
+                          total=sum(counts.values()),
+                          pending=counts.get("pending", 0) + counts.get("sending", 0),
+                          failed=counts.get("failed", 0))
         if oracle_state and not oracle_state["oracle_revealed"]:
             rows.insert(-1, [button(context, "oracle_reveal_button", "oracle_reveal")])
     await render(update, text, rows)
@@ -1081,6 +1092,46 @@ async def notify_all(context, key, ready_only=False):
             logger.warning("Could not notify player %s: %s", person[0], exc)
 
 
+async def deliver_draw_notifications(application, limit=50):
+    """Send persisted draw notices and retry transient Telegram errors."""
+    delivered = 0
+    for _ in range(limit):
+        notice = db.claim_draw_notification(game_id())
+        if not notice:
+            break
+        user_id = notice["user_id"]
+        user_lang = application.user_data.get(user_id, {}).get("lang", "ru")
+        copy = COPY[user_lang if user_lang in COPY else "ru"]
+        if notice["was_ready"]:
+            text = copy["draw_notice"]
+            action, label = "result", copy["result_button"]
+        else:
+            text = copy["draw_missed_notice"]
+            action, label = "roster", copy["kb_roster"]
+        markup = InlineKeyboardMarkup([[InlineKeyboardButton(label, callback_data=f"ui:{action}")]])
+        try:
+            sent = await application.bot.send_message(user_id, text, reply_markup=markup)
+            db.finish_draw_notification(notice, message_id=sent.message_id)
+            delivered += 1
+        except (Forbidden, BadRequest) as exc:
+            db.finish_draw_notification(notice, error=exc, permanent=True)
+            logger.warning("Draw notice permanently failed for player %s: %s", user_id, exc)
+        except Exception as exc:
+            db.finish_draw_notification(notice, error=exc)
+            logger.warning("Draw notice will be retried for player %s: %s", user_id, exc)
+    if delivered:
+        logger.info("Draw notices accepted by Telegram: %s", delivered)
+
+
+async def draw_notification_loop(application):
+    while True:
+        try:
+            await deliver_draw_notifications(application)
+        except Exception:
+            logger.exception("Draw notification delivery failed")
+        await asyncio.sleep(10)
+
+
 async def send_due_reminders(application):
     due = db.claim_due_reminder()
     if not due:
@@ -1381,7 +1432,7 @@ async def draw(update, context, confirm=False):
         await card(update, context, t(context, "draw_conflict" if not db.can_assign_single_game() else "draw_error"))
         return
     await card(update, context, t(context, "draw_done"))
-    await notify_all(context, "draw_notice", ready_only=True)
+    await deliver_draw_notifications(context.application)
 
 
 async def stop(update, context, confirm=False):
