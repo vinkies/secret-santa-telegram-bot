@@ -354,6 +354,23 @@ class GameDatabaseTest(unittest.TestCase):
         self.assertEqual(self.db.get_wallet_balance(self.group_id, 102), Decimal("900"))
         self.assertEqual(self.db.get_wallet_balance(self.group_id, 103), Decimal("1025"))
         self.assertEqual(self.db.get_wallet_balance(self.group_id, 104), Decimal("960"))
+        from bot.handlers import single_game_handlers as handlers
+
+        self.db.single_game_id = self.group_id
+        bot = SimpleNamespace(send_message=AsyncMock())
+        application = SimpleNamespace(bot=bot, user_data={})
+        with patch.object(handlers, "db", self.db), patch.object(handlers, "rps", self.rps):
+            asyncio.run(handlers.rps_notify(application, match_id, "rps_result_notice", all_players=True))
+            notices = {call.args[0]: call.args[1] for call in bot.send_message.await_args_list}
+            self.assertIn("зачислено $50", notices[103])
+            self.assertIn("чистый выигрыш +$25", notices[103])
+            self.assertIn("Выплата: $0", notices[104])
+            update = SimpleNamespace(effective_user=SimpleNamespace(id=103),
+                                     effective_message=SimpleNamespace(reply_text=AsyncMock()),
+                                     callback_query=None)
+            context = SimpleNamespace(user_data={})
+            asyncio.run(handlers.rps_match_panel(update, context, match_id))
+            self.assertIn("зачислено $50", update.effective_message.reply_text.await_args.args[0])
         with self.db.get_connection() as conn:
             with conn.cursor() as cursor:
                 cursor.execute("UPDATE groups SET is_assigned = TRUE, draw_generation = 1 WHERE group_id = %s",
@@ -380,6 +397,10 @@ class GameDatabaseTest(unittest.TestCase):
         self.assertEqual(self.db.get_wallet_balance(self.group_id, 101), Decimal("1000"))
         self.assertEqual(self.db.get_wallet_balance(self.group_id, 102), Decimal("1000"))
         self.assertEqual(self.db.get_wallet_balance(self.group_id, 103), Decimal("1000"))
+        from bot.handlers import single_game_handlers as handlers
+        self.assertIn("возвращена", handlers.rps_bet_result(
+            handlers.COPY["ru"], self.rps.get_match(self.group_id, match_id),
+            self.rps.get_bet(match_id, 103)))
         status, match_id = self.rps.create(self.group_id, 101, 102, 5000)
         self.assertEqual(status, "created")
         self.assertEqual(self.rps.answer(self.group_id, match_id, 102, True), "accepted")
@@ -396,6 +417,37 @@ class GameDatabaseTest(unittest.TestCase):
         self.assertEqual(self.db.get_wallet_balance(self.group_id, 101), Decimal("1000"))
         self.assertEqual(self.db.get_wallet_balance(self.group_id, 102), Decimal("1000"))
         self.assertEqual(self.db.get_wallet_balance(self.group_id, 103), Decimal("1000"))
+
+    def test_spectator_can_bet_after_moves_start_but_not_after_result(self):
+        from bot.handlers import single_game_handlers as handlers
+
+        status, match_id = self.rps.create(self.group_id, 101, 102, 1000)
+        self.assertEqual(status, "created")
+        self.assertEqual(self.rps.answer(self.group_id, match_id, 102, True), "accepted")
+        self.close_betting(match_id)
+        self.assertEqual(self.rps.move(self.group_id, match_id, 101, "rock"), ("moved", None))
+        self.db.single_game_id = self.group_id
+        reply = AsyncMock()
+        update = SimpleNamespace(effective_user=SimpleNamespace(id=103),
+                                 effective_message=SimpleNamespace(reply_text=reply), callback_query=None)
+        context = SimpleNamespace(user_data={})
+        with patch.object(handlers, "db", self.db), patch.object(handlers, "rps", self.rps):
+            asyncio.run(handlers.rps_bet_prompt(update, context, match_id, 101))
+        self.assertIn("до завершения боя", reply.await_args.args[0])
+        self.assertEqual(context.user_data["pending"], f"rps_bet:{match_id}:101")
+        with patch.object(handlers, "db", self.db), patch.object(handlers, "rps", self.rps):
+            asyncio.run(handlers.rps_bet_input(update, context, match_id, 101, "100"))
+        self.assertEqual(self.rps.get_bet(match_id, 103)["amount_cents"], 10000)
+        self.assertEqual(self.db.get_wallet_balance(self.group_id, 103), Decimal("900"))
+        self.assertEqual(self.rps.move(self.group_id, match_id, 102, "scissors"), ("resolved", 101))
+        self.assertEqual(self.db.get_wallet_balance(self.group_id, 103), Decimal("1100"))
+        update.effective_user.id = 104
+        context.user_data["pending"] = f"rps_bet:{match_id}:101"
+        with patch.object(handlers, "db", self.db), patch.object(handlers, "rps", self.rps):
+            asyncio.run(handlers.rps_bet_input(update, context, match_id, 101, "100"))
+        self.assertIn("ставка не принята, деньги не списаны", reply.await_args.args[0])
+        self.assertIsNone(self.rps.get_bet(match_id, 104))
+        self.assertEqual(self.db.get_wallet_balance(self.group_id, 104), Decimal("1000"))
 
     def test_existing_oracle_bet_migrates_once(self):
         with self.db.get_connection() as conn:
