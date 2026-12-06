@@ -158,6 +158,28 @@ class Database:
                     WHERE status IN ('pending', 'sending')
                 """)
                 cursor.execute("""
+                    CREATE TABLE IF NOT EXISTS wish_change_notices (
+                        group_id BIGINT NOT NULL REFERENCES groups(group_id) ON DELETE CASCADE,
+                        draw_generation BIGINT NOT NULL,
+                        recipient_id BIGINT NOT NULL,
+                        santa_id BIGINT NOT NULL,
+                        revision BIGINT NOT NULL DEFAULT 1,
+                        status TEXT NOT NULL DEFAULT 'pending'
+                            CHECK (status IN ('pending', 'sending', 'sent', 'failed', 'cancelled')),
+                        attempts INTEGER NOT NULL DEFAULT 0,
+                        next_attempt_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                        telegram_message_id BIGINT,
+                        last_error TEXT,
+                        sent_at TIMESTAMPTZ,
+                        PRIMARY KEY (group_id, draw_generation, recipient_id)
+                    )
+                """)
+                cursor.execute("""
+                    CREATE INDEX IF NOT EXISTS wish_change_notices_due_idx
+                    ON wish_change_notices (next_attempt_at, group_id)
+                    WHERE status IN ('pending', 'sending')
+                """)
+                cursor.execute("""
                     CREATE TABLE IF NOT EXISTS broadcasts (
                         id BIGSERIAL PRIMARY KEY,
                         group_id BIGINT NOT NULL REFERENCES groups(group_id) ON DELETE CASCADE,
@@ -1482,20 +1504,128 @@ class Database:
             return None
 
     def set_wish(self, group_id: int, user_id: int, wish: str) -> bool:
-        """Set a wish for a participant"""
+        """Save a changed wish and queue a notice for the current Santa atomically."""
         try:
             with self.get_connection() as conn:
                 with conn.cursor() as cursor:
+                    cursor.execute("""
+                        SELECT is_assigned, draw_generation FROM groups
+                        WHERE group_id = %s FOR UPDATE
+                    """, (group_id,))
+                    game = cursor.fetchone()
+                    if not game:
+                        return False
+                    cursor.execute("""
+                        SELECT wish FROM participants
+                        WHERE group_id = %s AND user_id = %s FOR UPDATE
+                    """, (group_id, user_id))
+                    current = cursor.fetchone()
+                    if not current:
+                        return False
+                    if current[0] == wish:
+                        return True
                     cursor.execute("""
                         UPDATE participants
                         SET wish = %s
                         WHERE group_id = %s AND user_id = %s
                     """, (wish, group_id, user_id))
+                    if game[0]:
+                        cursor.execute("""
+                            SELECT user_id FROM participants
+                            WHERE group_id = %s AND assigned_to = %s LIMIT 1
+                        """, (group_id, user_id))
+                        santa = cursor.fetchone()
+                        if santa:
+                            cursor.execute("""
+                                INSERT INTO wish_change_notices
+                                    (group_id, draw_generation, recipient_id, santa_id)
+                                VALUES (%s, %s, %s, %s)
+                                ON CONFLICT (group_id, draw_generation, recipient_id)
+                                DO UPDATE SET santa_id = EXCLUDED.santa_id,
+                                    revision = wish_change_notices.revision + 1,
+                                    status = 'pending', attempts = 0,
+                                    next_attempt_at = CURRENT_TIMESTAMP,
+                                    telegram_message_id = NULL, last_error = NULL, sent_at = NULL
+                            """, (group_id, game[1], user_id, santa[0]))
                     conn.commit()
-                    return cursor.rowcount > 0
+                    return True
         except psycopg.Error as e:
             logger.error(f"Error setting wish for user {user_id} in group {group_id}: {e}")
             return False
+
+    def claim_wish_change_notice(self, group_id: int):
+        with self.get_connection() as conn:
+            with conn.cursor(row_factory=dict_row) as cursor:
+                cursor.execute("""
+                    WITH due AS (
+                        SELECT group_id, draw_generation, recipient_id
+                        FROM wish_change_notices
+                        WHERE group_id = %s AND status IN ('pending', 'sending')
+                          AND next_attempt_at <= CURRENT_TIMESTAMP
+                        ORDER BY next_attempt_at, recipient_id
+                        FOR UPDATE SKIP LOCKED LIMIT 1
+                    )
+                    UPDATE wish_change_notices n SET status = 'sending',
+                        attempts = n.attempts + 1,
+                        next_attempt_at = CURRENT_TIMESTAMP + INTERVAL '60 seconds'
+                    FROM due
+                    WHERE n.group_id = due.group_id
+                      AND n.draw_generation = due.draw_generation
+                      AND n.recipient_id = due.recipient_id
+                    RETURNING n.group_id, n.draw_generation, n.recipient_id,
+                              n.santa_id, n.revision, n.attempts
+                """, (group_id,))
+                notice = cursor.fetchone()
+            conn.commit()
+            return notice
+
+    def wish_change_notice_is_current(self, notice) -> bool:
+        with self.get_connection() as conn:
+            with conn.cursor() as cursor:
+                cursor.execute("""
+                    SELECT 1 FROM groups g
+                    JOIN participants santa ON santa.group_id = g.group_id
+                    JOIN participants recipient ON recipient.group_id = g.group_id
+                    WHERE g.group_id = %s AND g.is_assigned = TRUE
+                      AND g.draw_generation = %s
+                      AND santa.user_id = %s AND santa.assigned_to = %s
+                      AND recipient.user_id = %s
+                """, (notice["group_id"], notice["draw_generation"], notice["santa_id"],
+                      notice["recipient_id"], notice["recipient_id"]))
+                return cursor.fetchone() is not None
+
+    def finish_wish_change_notice(self, notice, *, message_id=None, error=None,
+                                  permanent=False, cancelled=False) -> bool:
+        with self.get_connection() as conn:
+            with conn.cursor() as cursor:
+                key = (notice["group_id"], notice["draw_generation"], notice["recipient_id"],
+                       notice["revision"], notice["attempts"])
+                if cancelled:
+                    cursor.execute("""
+                        UPDATE wish_change_notices SET status = 'cancelled'
+                        WHERE group_id = %s AND draw_generation = %s AND recipient_id = %s
+                          AND revision = %s AND attempts = %s AND status = 'sending'
+                    """, key)
+                elif error is None:
+                    cursor.execute("""
+                        UPDATE wish_change_notices SET status = 'sent',
+                            telegram_message_id = %s, sent_at = CURRENT_TIMESTAMP,
+                            last_error = NULL
+                        WHERE group_id = %s AND draw_generation = %s AND recipient_id = %s
+                          AND revision = %s AND attempts = %s AND status = 'sending'
+                    """, (message_id, *key))
+                else:
+                    delay = min(3600, 30 * 2 ** min(notice["attempts"] - 1, 7))
+                    cursor.execute("""
+                        UPDATE wish_change_notices SET status = %s,
+                            next_attempt_at = CURRENT_TIMESTAMP + make_interval(secs => %s),
+                            last_error = %s
+                        WHERE group_id = %s AND draw_generation = %s AND recipient_id = %s
+                          AND revision = %s AND attempts = %s AND status = 'sending'
+                    """, ('failed' if permanent else 'pending', delay, str(error)[:300], *key))
+                changed = cursor.rowcount > 0
+            conn.commit()
+            return changed
 
     def get_wish(self, group_id: int, user_id: int) -> Optional[str]:
         """Get a participant's wish"""

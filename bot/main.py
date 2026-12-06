@@ -15,7 +15,7 @@ from bot.handlers.single_game_handlers import (
     setup, set_date, set_price, assign, lang_command, join,
     participants, info, my_assignment, chat_command, oracle_command, rps_command, wish,
     ui_callback, private_text, reminder_loop, chat_delivery_loop, rps_loop,
-    draw_notification_loop, broadcast_loop,
+    draw_notification_loop, broadcast_loop, wish_change_notice_loop,
     deadline_command, exclude_command,
 )
 
@@ -37,12 +37,13 @@ async def start_reminders(application):
     application.bot_data["rps_task"] = asyncio.create_task(rps_loop(application))
     application.bot_data["draw_notification_task"] = asyncio.create_task(draw_notification_loop(application))
     application.bot_data["broadcast_task"] = asyncio.create_task(broadcast_loop(application))
+    application.bot_data["wish_notice_task"] = asyncio.create_task(wish_change_notice_loop(application))
 
 
 async def stop_reminders(application):
     tasks = [application.bot_data.pop(key, None) for key in
              ("reminder_task", "chat_delivery_task", "rps_task", "draw_notification_task",
-              "broadcast_task")]
+              "broadcast_task", "wish_notice_task")]
     for task in tasks:
         if task:
             task.cancel()

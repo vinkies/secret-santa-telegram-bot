@@ -172,6 +172,87 @@ class GameDatabaseTest(unittest.TestCase):
         self.assertTrue(self.db.assign_secret_santas(self.group_id))
         self.assertEqual(self.db.draw_notification_counts(self.group_id, 2), {"pending": 4})
 
+    def test_wish_change_notice_retries_without_exposing_wish(self):
+        from bot.handlers import single_game_handlers as handlers
+
+        self.db.single_game_id = self.group_id
+        self.assertTrue(self.db.assign_secret_santas(self.group_id))
+        santa_id = self.db.get_secret_santa_for_user(self.group_id, 101)[0]
+        with self.db.get_connection() as conn:
+            with conn.cursor() as cursor:
+                cursor.execute("UPDATE participants SET first_name = %s WHERE group_id = %s AND user_id = 101",
+                               ("Маша <3", self.group_id))
+            conn.commit()
+        self.assertTrue(self.db.set_wish(self.group_id, 101, "Секретный подарок"))
+        self.assertTrue(self.db.set_wish(self.group_id, 101, "Секретный подарок"))
+        notice = self.db.claim_wish_change_notice(self.group_id)
+        self.assertEqual((notice["santa_id"], notice["revision"]), (santa_id, 1))
+        self.assertTrue(self.db.finish_wish_change_notice(notice, error="temporary outage"))
+        with self.db.get_connection() as conn:
+            with conn.cursor() as cursor:
+                cursor.execute("""
+                    UPDATE wish_change_notices
+                    SET next_attempt_at = CURRENT_TIMESTAMP - INTERVAL '1 second'
+                    WHERE group_id = %s AND recipient_id = 101
+                """, (self.group_id,))
+            conn.commit()
+        bot = SimpleNamespace(send_message=AsyncMock(return_value=SimpleNamespace(message_id=123)))
+        application = SimpleNamespace(bot=bot, user_data={})
+        with patch.object(handlers, "db", self.db):
+            asyncio.run(handlers.deliver_wish_change_notices(application))
+        self.assertEqual(bot.send_message.await_count, 1)
+        call = bot.send_message.await_args
+        self.assertEqual(call.args[0], santa_id)
+        self.assertNotIn("Секретный подарок", call.args[1])
+        self.assertIn("Маша &lt;3", call.args[1])
+        self.assertEqual(call.kwargs["reply_markup"].inline_keyboard[0][0].text, "🎁 Кому дарю")
+        self.assertIsNone(self.db.claim_wish_change_notice(self.group_id))
+        self.assertTrue(self.db.set_wish(self.group_id, 101, "Новый секретный подарок"))
+        changed = self.db.claim_wish_change_notice(self.group_id)
+        self.assertEqual(changed["revision"], 2)
+        self.assertFalse(self.db.finish_wish_change_notice(notice, message_id=999))
+
+    def test_wish_change_notice_is_cancelled_after_draw_stops(self):
+        from bot.handlers import single_game_handlers as handlers
+
+        self.db.single_game_id = self.group_id
+        self.assertTrue(self.db.assign_secret_santas(self.group_id))
+        self.assertTrue(self.db.set_wish(self.group_id, 101, "Изменённое пожелание"))
+        self.assertTrue(self.db.reset_single_game_draw(101))
+        bot = SimpleNamespace(send_message=AsyncMock())
+        application = SimpleNamespace(bot=bot, user_data={})
+        with patch.object(handlers, "db", self.db):
+            asyncio.run(handlers.deliver_wish_change_notices(application))
+        bot.send_message.assert_not_awaited()
+        with self.db.get_connection() as conn:
+            with conn.cursor() as cursor:
+                cursor.execute("""
+                    SELECT status FROM wish_change_notices
+                    WHERE group_id = %s AND recipient_id = 101
+                """, (self.group_id,))
+                self.assertEqual(cursor.fetchone()[0], "cancelled")
+
+    def test_snowflake_buttons_explain_the_reply(self):
+        from bot.handlers import single_game_handlers as handlers
+
+        self.db.single_game_id = self.group_id
+        self.assertTrue(self.db.assign_secret_santas(self.group_id))
+        update = SimpleNamespace(effective_user=SimpleNamespace(id=101),
+                                 effective_message=SimpleNamespace(reply_text=AsyncMock()),
+                                 callback_query=None)
+        context = SimpleNamespace(user_data={})
+        with patch.object(handlers, "db", self.db):
+            asyncio.run(handlers.result(update, context))
+        markup = update.effective_message.reply_text.await_args.kwargs["reply_markup"]
+        self.assertEqual(markup.inline_keyboard[0][0].text, "❄️ Ответить")
+        recipient_id = self.db.get_assignment(self.group_id, 101)[0]
+        queued = self.db.queue_chat_message(self.group_id, recipient_id, 101,
+                                            "text", "Проверка", "ru")
+        self.assertIsNotNone(queued)
+        with patch.object(handlers, "db", self.db):
+            _, options = handlers.chat_delivery_payload(queued)
+        self.assertEqual(options["reply_markup"].inline_keyboard[0][0].text, "❄️ Ответить")
+
     def test_admin_broadcast_is_idempotent_and_escapes_text(self):
         from bot.handlers import single_game_handlers as handlers
 

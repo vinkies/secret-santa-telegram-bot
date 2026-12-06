@@ -86,7 +86,9 @@ COPY = {
         "stop_notice": "⏸ Админ отменил жеребьёвку. Старое назначение больше не действует. Дождитесь новой жеребьёвки.",
         "assignment_wait": "Результат появится после жеребьёвки.",
         "assignment": "🎁 <b>Вы дарите подарок: {name}</b>\n\nTelegram: {telegram}\n📅 Дата: {date}\n💰 Бюджет: {price}\n📝 Пожелание: {wish}\n\n🤫 Не раскрывайте себя получателю. На каждое его сообщение можно ответить одной снежинкой ❄️.",
-        "wish_notice": "📝 Ваш получатель изменил пожелание:\n\n{wish}",
+        "wish_notice": "📝 Игрок <b>{name}</b> обновил пожелание к подарку. Откройте «Кому дарю», чтобы увидеть текущий текст.",
+        "wish_notice_open": "🎁 Кому дарю",
+        "reaction_reply_button": "❄️ Ответить",
         "message_notice": "💬 <b>Сообщение от получателя</b>\n👤 {person}\n\n{message}",
         "help": "🎄 <b>Как играть</b>\n\n1. Откройте ссылку на бота и нажмите Start — вы сразу в игре.\n2. Напишите пожелание, если хотите, затем нажмите «Готово».\n3. Все видят список участников и готовность.\n4. Админ проводит жеребьёвку. После неё получатель может писать Санте, а Санта отвечает одной снежинкой ❄️ на каждое сообщение и остаётся анонимным.",
         "kb_wish": "Пожелание 🎁", "kb_ready": "Готово ✅", "kb_roster": "Участники 👥",
@@ -255,7 +257,9 @@ COPY = {
         "stop_notice": "⏸ The admin canceled the draw. Your old assignment is no longer valid. Wait for a new draw.",
         "assignment_wait": "Your result will appear after the draw.",
         "assignment": "🎁 <b>Your recipient: {name}</b>\n\nTelegram: {telegram}\n📅 Date: {date}\n💰 Budget: {price}\n📝 Wish: {wish}\n\n🤫 Keep your identity secret. You can reply once to each message with a snowflake ❄️.",
-        "wish_notice": "📝 Your recipient changed their wish:\n\n{wish}",
+        "wish_notice": "📝 <b>{name}</b> updated their gift wish. Open My recipient to read the current version.",
+        "wish_notice_open": "🎁 My recipient",
+        "reaction_reply_button": "❄️ Reply",
         "message_notice": "💬 <b>Message from your recipient</b>\n👤 {person}\n\n{message}",
         "help": "🎄 <b>How to play</b>\n\n1. Open the bot link and tap Start to enter the game.\n2. Add an optional wish, then tap Done.\n3. Everyone can see players and readiness.\n4. The admin runs the draw. The recipient can message Santa, who replies once per message with a snowflake ❄️ and stays anonymous.",
         "kb_wish": "Gift wish 🎁", "kb_ready": "Done ✅", "kb_roster": "Players 👥",
@@ -703,8 +707,9 @@ async def result(update, context):
              date=html.escape(game[1]) if game[1] else t(context, "not_set"),
              price=f"{game[2]:g}" if game[2] else t(context, "not_set"),
              wish=html.escape(wish) if wish else t(context, "not_set"))
-    reaction_buttons = [InlineKeyboardButton(emoji, callback_data=f"ui:react_latest:{recipient_id}:{key}")
-                        for key, emoji in REACTIONS.items()]
+    reaction_buttons = [InlineKeyboardButton(t(context, "reaction_reply_button"),
+                                             callback_data=f"ui:react_latest:{recipient_id}:{key}")
+                        for key in REACTIONS]
     await render(update, text, [reaction_buttons, [button(context, "back_button", "card")]])
 
 
@@ -1337,6 +1342,48 @@ async def draw_notification_loop(application):
         await asyncio.sleep(10)
 
 
+async def deliver_wish_change_notices(application, limit=30):
+    """Retry Santa alerts and discard notices from obsolete draws or assignments."""
+    delivered = 0
+    for _ in range(limit):
+        notice = db.claim_wish_change_notice(game_id())
+        if not notice:
+            break
+        if not db.wish_change_notice_is_current(notice):
+            db.finish_wish_change_notice(notice, cancelled=True)
+            continue
+        recipient = next((p for p in db.get_room_participants(game_id())
+                          if p[0] == notice["recipient_id"]), None)
+        name = person_identity(recipient)[0] if recipient else html.escape(str(notice["recipient_id"]))
+        user_lang = application.user_data.get(notice["santa_id"], {}).get("lang", "ru")
+        copy = COPY[user_lang if user_lang in COPY else "ru"]
+        text = copy["wish_notice"].format(name=name)
+        markup = InlineKeyboardMarkup([[InlineKeyboardButton(
+            copy["wish_notice_open"], callback_data="ui:result")]])
+        try:
+            sent = await application.bot.send_message(notice["santa_id"], text,
+                                                      parse_mode=ParseMode.HTML, reply_markup=markup)
+            db.finish_wish_change_notice(notice, message_id=sent.message_id)
+            delivered += 1
+        except (Forbidden, BadRequest) as exc:
+            db.finish_wish_change_notice(notice, error=exc, permanent=True)
+            logger.warning("Wish notice permanently failed for Santa %s: %s", notice["santa_id"], exc)
+        except Exception as exc:
+            db.finish_wish_change_notice(notice, error=exc)
+            logger.warning("Wish notice will be retried for Santa %s: %s", notice["santa_id"], exc)
+    if delivered:
+        logger.info("Wish notices accepted by Telegram: %s", delivered)
+
+
+async def wish_change_notice_loop(application):
+    while True:
+        try:
+            await deliver_wish_change_notices(application)
+        except Exception:
+            logger.exception("Wish notice delivery failed")
+        await asyncio.sleep(10)
+
+
 async def send_due_reminders(application):
     due = db.claim_due_reminder()
     if not due:
@@ -1395,8 +1442,9 @@ def chat_delivery_payload(message):
     display, real = person_identity(person)
     text = copy["message_notice"].format(
         person=f"<b>{display}</b> · Telegram: {real}", message=html.escape(message["body"]))
-    rows = [[InlineKeyboardButton(emoji, callback_data=f"ui:react:{message['sender_id']}:{message['id']}:{key}")
-             for key, emoji in REACTIONS.items()]]
+    rows = [[InlineKeyboardButton(copy["reaction_reply_button"],
+                                  callback_data=f"ui:react:{message['sender_id']}:{message['id']}:{key}")
+             for key in REACTIONS]]
     return text, {"parse_mode": ParseMode.HTML, "reply_markup": InlineKeyboardMarkup(rows)}
 
 
@@ -1541,14 +1589,6 @@ async def handle_input(update, context, action, value):
             return "wish_invalid"
         if not db.set_wish(game_id(), user_id, value):
             return "save_error"
-        if db.is_group_assigned(game_id()):
-            santa = db.get_secret_santa_for_user(game_id(), user_id)
-            if santa:
-                try:
-                    await context.bot.send_message(santa[0], t(context, "wish_notice", wish=html.escape(value)),
-                                                   parse_mode=ParseMode.HTML)
-                except Exception as exc:
-                    logger.warning("Could not notify Santa about wish: %s", exc)
         return t(context, "wish_saved") + "\n" + wish_compliment(context, lang(context))
     if action == "nick":
         nickname = " ".join(value.split())
