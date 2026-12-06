@@ -5,6 +5,7 @@ import secrets
 import sys
 import unittest
 import asyncio
+from datetime import timedelta
 from decimal import Decimal
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
@@ -501,6 +502,62 @@ class GameDatabaseTest(unittest.TestCase):
         self.assertEqual(self.db.get_wallet_balance(self.group_id, 101), Decimal("1000"))
         self.assertEqual(self.db.get_wallet_balance(self.group_id, 102), Decimal("1000"))
         self.assertEqual(self.db.get_wallet_balance(self.group_id, 103), Decimal("1000"))
+
+    def test_one_hour_deadlines_and_refund_before_moves_open(self):
+        status, pending_id = self.rps.create(self.group_id, 101, 102, 5000)
+        self.assertEqual(status, "created")
+        pending = self.rps.get_match(self.group_id, pending_id)
+        self.assertAlmostEqual((pending["expires_at"] - pending["created_at"]).total_seconds(), 3600, delta=2)
+        with self.db.get_connection() as conn:
+            with conn.cursor() as cursor:
+                cursor.execute("UPDATE rps_matches SET expires_at = CURRENT_TIMESTAMP - INTERVAL '1 second' WHERE id = %s",
+                               (pending_id,))
+            conn.commit()
+        self.assertIn((pending_id, "invite_expired", 101, 102), self.rps.advance_due(self.group_id))
+        self.assertEqual(self.rps.get_match(self.group_id, pending_id)["status"], "expired")
+        self.assertEqual(self.rps.answer(self.group_id, pending_id, 102, True), "closed")
+        self.assertEqual(self.db.get_wallet_balance(self.group_id, 101), Decimal("1000"))
+
+        status, match_id = self.rps.create(self.group_id, 101, 102, 5000)
+        self.assertEqual(status, "created")
+        self.assertEqual(self.rps.answer(self.group_id, match_id, 102, True), "accepted")
+        self.assertEqual(self.rps.bet(self.group_id, match_id, 103, 101, 1000), "saved")
+        match = self.rps.get_match(self.group_id, match_id)
+        self.assertEqual(match["status"], "betting")
+        self.assertAlmostEqual((match["expires_at"] - match["betting_until"]).total_seconds(), 3540, delta=2)
+        with self.db.get_connection() as conn:
+            with conn.cursor() as cursor:
+                cursor.execute("UPDATE rps_matches SET expires_at = CURRENT_TIMESTAMP - INTERVAL '1 second' WHERE id = %s",
+                               (match_id,))
+            conn.commit()
+        self.assertIn((match_id, "expired", 101, 102), self.rps.advance_due(self.group_id))
+        self.assertEqual(self.rps.get_match(self.group_id, match_id)["status"], "expired")
+        self.assertEqual(self.rps.get_bet(match_id, 103)["payout_cents"], 1000)
+        self.assertEqual(self.db.get_wallet_balance(self.group_id, 101), Decimal("1000"))
+        self.assertEqual(self.db.get_wallet_balance(self.group_id, 102), Decimal("1000"))
+        self.assertEqual(self.db.get_wallet_balance(self.group_id, 103), Decimal("1000"))
+        self.assertEqual(self.rps.advance_due(self.group_id), [])
+        self.assertEqual(self.db.get_wallet_balance(self.group_id, 103), Decimal("1000"))
+
+    def test_old_open_duel_deadlines_are_shortened_idempotently(self):
+        _, pending_id = self.rps.create(self.group_id, 101, 102, 5000)
+        _, accepted_id = self.rps.create(self.group_id, 103, 104, 5000)
+        self.assertEqual(self.rps.answer(self.group_id, accepted_id, 104, True), "accepted")
+        with self.db.get_connection() as conn:
+            with conn.cursor() as cursor:
+                cursor.execute("UPDATE rps_matches SET expires_at = created_at + INTERVAL '24 hours' WHERE id = %s",
+                               (pending_id,))
+                cursor.execute("UPDATE rps_matches SET expires_at = betting_until + INTERVAL '23 hours 59 minutes' WHERE id = %s",
+                               (accepted_id,))
+            conn.commit()
+        self.db.init_db()
+        pending = self.rps.get_match(self.group_id, pending_id)
+        accepted = self.rps.get_match(self.group_id, accepted_id)
+        self.assertEqual(pending["expires_at"], pending["created_at"] + timedelta(hours=1))
+        self.assertEqual(accepted["expires_at"], accepted["betting_until"] + timedelta(minutes=59))
+        self.db.init_db()
+        self.assertEqual(self.rps.get_match(self.group_id, pending_id)["expires_at"], pending["expires_at"])
+        self.assertEqual(self.rps.get_match(self.group_id, accepted_id)["expires_at"], accepted["expires_at"])
 
     def test_spectator_can_bet_after_moves_start_but_not_after_result(self):
         from bot.handlers import single_game_handlers as handlers
