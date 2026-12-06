@@ -55,6 +55,14 @@ class GameDatabaseTest(unittest.TestCase):
             conn.commit()
         self.assertTrue(self.db.assign_secret_santas(self.group_id))
         self.assertEqual(self.db.draw_notification_counts(self.group_id, 1), {"pending": 4})
+        with self.db.get_connection() as conn:
+            with conn.cursor() as cursor:
+                cursor.execute("""
+                    SELECT count(*) FILTER (WHERE assigned_to IS NOT NULL),
+                           count(*) FILTER (WHERE NOT ready)
+                    FROM participants WHERE group_id = %s
+                """, (self.group_id,))
+                self.assertEqual(cursor.fetchone(), (4, 1))
         first = self.db.claim_draw_notification(self.group_id)
         self.assertIsNotNone(first)
         self.assertTrue(self.db.finish_draw_notification(first, message_id=123))
@@ -92,9 +100,61 @@ class GameDatabaseTest(unittest.TestCase):
             asyncio.run(handlers.deliver_draw_notifications(application))
         self.assertEqual(bot.send_message.await_count, 4)
         calls = {call.args[0]: call.args[1] for call in bot.send_message.await_args_list}
-        self.assertIn("узнать, кому дарить", calls[101])
-        self.assertIn("не в этом раунде", calls[104])
+        self.assertIn("Вы дарите подарок", calls[101])
+        self.assertIn(str(self.db.get_assignment(self.group_id, 104)[0]), calls[104])
         self.assertEqual(self.db.draw_notification_counts(self.group_id, 1), {"sent": 4})
+
+    def test_remaining_entrants_join_active_draw_without_changing_pairs(self):
+        self.db.single_game_id = self.group_id
+        with self.db.get_connection() as conn:
+            with conn.cursor() as cursor:
+                cursor.execute("""
+                    UPDATE groups SET is_assigned = TRUE, draw_generation = 1
+                    WHERE group_id = %s
+                """, (self.group_id,))
+                cursor.executemany("""
+                    UPDATE participants SET assigned_to = %s
+                    WHERE group_id = %s AND user_id = %s
+                """, [(102, self.group_id, 101), (101, self.group_id, 102)])
+                cursor.execute("""
+                    UPDATE participants SET ready = FALSE
+                    WHERE group_id = %s AND user_id IN (103, 104)
+                """, (self.group_id,))
+                cursor.execute("""
+                    INSERT INTO draw_notifications
+                        (group_id, draw_generation, user_id, was_ready, status)
+                    SELECT group_id, 1, user_id, ready, 'sent'
+                    FROM participants WHERE group_id = %s
+                """, (self.group_id,))
+            conn.commit()
+        self.assertEqual(self.db.assign_remaining_single_game(101), ("assigned", 2))
+        self.assertEqual(self.db.assign_remaining_single_game(101), ("nothing", 0))
+        self.assertEqual(self.db.get_assignment(self.group_id, 101)[0], 102)
+        self.assertEqual(self.db.get_assignment(self.group_id, 102)[0], 101)
+        self.assertEqual(self.db.get_assignment(self.group_id, 103)[0], 104)
+        self.assertEqual(self.db.get_assignment(self.group_id, 104)[0], 103)
+        self.assertEqual(self.db.draw_notification_counts(self.group_id, 1),
+                         {"sent": 2, "pending": 2})
+        with self.db.get_connection() as conn:
+            with conn.cursor() as cursor:
+                cursor.execute("SELECT draw_generation FROM groups WHERE group_id = %s", (self.group_id,))
+                self.assertEqual(cursor.fetchone()[0], 1)
+
+    def test_unready_assignee_can_use_oracle_and_chat(self):
+        self.db.single_game_id = self.group_id
+        with self.db.get_connection() as conn:
+            with conn.cursor() as cursor:
+                cursor.execute("UPDATE participants SET ready = FALSE WHERE group_id = %s AND user_id = 104",
+                               (self.group_id,))
+            conn.commit()
+        self.assertTrue(self.db.assign_secret_santas(self.group_id))
+        self.assertTrue(self.db.get_oracle_state(self.group_id, 104)["participant_assigned"])
+        candidate = next(p[0] for p in self.db.get_participants(self.group_id) if p[0] != 104)
+        self.assertEqual(self.db.set_oracle_bet(self.group_id, 104, candidate, Decimal("1"), 1), "saved")
+        santa_id = self.db.get_secret_santa_for_user(self.group_id, 104)[0]
+        queued = self.db.queue_chat_message(self.group_id, 104, santa_id, "text", "hi", "ru")
+        self.assertIsNotNone(queued)
+        self.assertEqual(queued["sender_id"], 104)
 
     def close_betting(self, match_id):
         with self.db.get_connection() as conn:
@@ -183,15 +243,11 @@ class GameDatabaseTest(unittest.TestCase):
         self.assertEqual(self.db.get_wallet_balance(self.group_id, 101), Decimal("900"))
 
     def test_cancelled_draw_refunds_oracle_bets(self):
-        with self.db.get_connection() as conn:
-            with conn.cursor() as cursor:
-                cursor.execute("""
-                    UPDATE groups SET is_assigned = TRUE, draw_generation = 1 WHERE group_id = %s
-                """, (self.group_id,))
-        self.assertEqual(self.db.set_oracle_bet(self.group_id, 101, 104, Decimal("100"), 1), "saved")
-        self.assertEqual(self.db.get_wallet_balance(self.group_id, 101), Decimal("900"))
         self.db.single_game_id = self.group_id
         try:
+            self.assertTrue(self.db.assign_secret_santas(self.group_id))
+            self.assertEqual(self.db.set_oracle_bet(self.group_id, 101, 104, Decimal("100"), 1), "saved")
+            self.assertEqual(self.db.get_wallet_balance(self.group_id, 101), Decimal("900"))
             self.assertTrue(self.db.reset_single_game_draw(101))
         finally:
             self.db.single_game_id = None

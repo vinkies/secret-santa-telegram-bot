@@ -246,7 +246,7 @@ class Database:
                 """)
                 for group_id, generation, assigned, revealed in cursor.fetchall():
                     if assigned:
-                        cursor.execute("SELECT count(*) FROM participants WHERE group_id = %s AND ready = TRUE", (group_id,))
+                        cursor.execute("SELECT count(*) FROM participants WHERE group_id = %s AND assigned_to IS NOT NULL", (group_id,))
                         multiplier = max(0, cursor.fetchone()[0] - 1)
                         cursor.execute("""
                             SELECT b.bettor_id, SUM(b.amount),
@@ -546,7 +546,7 @@ class Database:
             return []
 
     def get_ready_participants(self, group_id: int) -> List[Tuple]:
-        """Return participants eligible for the draw."""
+        """Return participants who completed their gift preparation."""
         try:
             with self.get_connection() as conn:
                 with conn.cursor() as cursor:
@@ -621,7 +621,7 @@ class Database:
             return False
 
     def can_assign_single_game(self) -> bool:
-        users = [row[0] for row in self.get_ready_participants(self.single_game_id)]
+        users = [row[0] for row in self.get_room_participants(self.single_game_id)]
         return make_assignments(users, self.get_excluded_pairs()) is not None
 
     def get_readiness_deadline(self):
@@ -782,7 +782,7 @@ class Database:
             return []
 
     def assign_secret_santas(self, group_id: int) -> bool:
-        """Randomly assign Secret Santas ensuring no one gets themselves"""
+        """Assign every current entrant without self-pairs or excluded pairs."""
         try:
             with self.get_connection() as conn:
                 with conn.cursor() as cursor:
@@ -791,10 +791,7 @@ class Database:
                     if not state or state[0]:
                         return False
                     # Get all participants
-                    cursor.execute(
-                        "SELECT user_id FROM participants WHERE group_id = %s AND ready = TRUE",
-                        (group_id,)
-                    )
+                    cursor.execute("SELECT user_id FROM participants WHERE group_id = %s", (group_id,))
                     participants = [row[0] for row in cursor.fetchall()]
 
                     if len(participants) < 2:
@@ -837,6 +834,67 @@ class Database:
         except psycopg.Error as e:
             logger.error(f"Error assigning secret santas for group {group_id}: {e}")
             return False
+
+    def assign_remaining_single_game(self, admin_id: int):
+        """Add unassigned entrants to the current draw without changing existing pairs."""
+        group_id = self.single_game_id
+        if group_id is None:
+            return "closed", 0
+        try:
+            with self.get_connection() as conn:
+                with conn.cursor() as cursor:
+                    cursor.execute("""
+                        SELECT admin_id, is_assigned, draw_generation, oracle_revealed
+                        FROM groups WHERE group_id = %s FOR UPDATE
+                    """, (group_id,))
+                    state = cursor.fetchone()
+                    if not state or state[0] != admin_id or not state[1]:
+                        return "closed", 0
+                    cursor.execute("""
+                        SELECT user_id, assigned_to FROM participants
+                        WHERE group_id = %s ORDER BY user_id FOR UPDATE
+                    """, (group_id,))
+                    rows = cursor.fetchall()
+                    pending = [user_id for user_id, receiver_id in rows if receiver_id is None]
+                    if not pending:
+                        return "nothing", 0
+                    assigned_givers = {user_id for user_id, receiver_id in rows if receiver_id is not None}
+                    existing_targets = [receiver_id for _, receiver_id in rows if receiver_id is not None]
+                    if len(pending) < 2 or set(existing_targets) != assigned_givers or state[3]:
+                        return "conflict", len(pending)
+                    cursor.execute("""
+                        SELECT 1 FROM oracle_bets
+                        WHERE group_id = %s AND draw_generation = %s LIMIT 1
+                    """, (group_id, state[2]))
+                    if cursor.fetchone():
+                        return "conflict", len(pending)
+                    cursor.execute("SELECT user_a, user_b FROM excluded_pairs WHERE group_id = %s", (group_id,))
+                    assignments = make_assignments(pending, cursor.fetchall())
+                    if assignments is None:
+                        return "conflict", len(pending)
+                    for giver, receiver in assignments.items():
+                        cursor.execute("""
+                            UPDATE participants SET assigned_to = %s
+                            WHERE group_id = %s AND user_id = %s AND assigned_to IS NULL
+                        """, (receiver, group_id, giver))
+                        if cursor.rowcount != 1:
+                            raise psycopg.Error("entrant assignment changed during the draw")
+                    cursor.execute("""
+                        INSERT INTO draw_notifications
+                            (group_id, draw_generation, user_id, was_ready)
+                        SELECT group_id, %s, user_id, ready FROM participants
+                        WHERE group_id = %s AND user_id = ANY(%s)
+                        ON CONFLICT (group_id, draw_generation, user_id)
+                        DO UPDATE SET status = 'pending', attempts = 0,
+                            next_attempt_at = CURRENT_TIMESTAMP,
+                            telegram_message_id = NULL, last_error = NULL, sent_at = NULL
+                    """, (state[2], group_id, pending))
+                    conn.commit()
+                    logger.info("Assigned %s remaining entrants in group %s", len(pending), group_id)
+                    return "assigned", len(pending)
+        except psycopg.Error as exc:
+            logger.error("Could not assign remaining entrants: %s", exc)
+            return "error", 0
 
     def reset_single_game_draw(self, admin_id: int) -> bool:
         """Cancel assignments while keeping participants, readiness and wishes."""
@@ -948,7 +1006,7 @@ class Database:
                 with conn.cursor(row_factory=dict_row) as cursor:
                     cursor.execute("""
                         SELECT g.is_assigned, g.draw_generation, g.oracle_revealed,
-                               p.ready,
+                               p.assigned_to IS NOT NULL AS participant_assigned,
                                CASE WHEN g.oracle_revealed THEN (
                                    SELECT santa.user_id FROM participants santa
                                    WHERE santa.group_id = g.group_id AND santa.assigned_to = %s
@@ -1031,7 +1089,7 @@ class Database:
                     generation = state[2]
                     cursor.execute("""
                         SELECT user_id FROM participants
-                        WHERE group_id = %s AND ready = TRUE AND user_id IN (%s, %s)
+                        WHERE group_id = %s AND assigned_to IS NOT NULL AND user_id IN (%s, %s)
                     """, (group_id, bettor_id, candidate_id))
                     if len(cursor.fetchall()) != 2:
                         return "invalid"
@@ -1093,7 +1151,7 @@ class Database:
                         return "closed"
                     if state[2]:
                         return "already"
-                    cursor.execute("SELECT count(*) FROM participants WHERE group_id = %s AND ready = TRUE", (group_id,))
+                    cursor.execute("SELECT count(*) FROM participants WHERE group_id = %s AND assigned_to IS NOT NULL", (group_id,))
                     multiplier = max(0, cursor.fetchone()[0] - 1)
                     cursor.execute("""
                         SELECT b.bettor_id, b.amount FROM oracle_bets b
@@ -1135,7 +1193,7 @@ class Database:
                         return None
                     cursor.execute("""
                         SELECT 1 FROM participants
-                        WHERE group_id = %s AND user_id = %s AND assigned_to = %s AND ready = TRUE
+                        WHERE group_id = %s AND user_id = %s AND assigned_to = %s
                     """, (group_id, pair_giver, pair_recipient))
                     if not cursor.fetchone():
                         return None
@@ -1223,7 +1281,7 @@ class Database:
                         SELECT g.is_assigned, g.draw_generation,
                                EXISTS (SELECT 1 FROM participants p
                                        WHERE p.group_id = g.group_id AND p.user_id = %s
-                                         AND p.assigned_to = %s AND p.ready = TRUE)
+                                         AND p.assigned_to = %s)
                         FROM groups g WHERE g.group_id = %s
                     """, (pair_giver, pair_recipient, message["group_id"]))
                     state = cursor.fetchone()
@@ -1366,7 +1424,7 @@ class Database:
                         SELECT DISTINCT g.group_id, g.language
                         FROM participants p
                         JOIN groups g ON p.group_id = g.group_id
-                        WHERE p.user_id = %s AND p.ready = TRUE AND g.is_assigned = TRUE
+                        WHERE p.user_id = %s AND p.assigned_to IS NOT NULL AND g.is_assigned = TRUE
                     """, (user_id,))
                     results = cursor.fetchall()
                     return results
