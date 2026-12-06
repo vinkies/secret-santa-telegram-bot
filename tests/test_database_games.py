@@ -46,6 +46,96 @@ class GameDatabaseTest(unittest.TestCase):
                 cursor.execute("DELETE FROM groups WHERE group_id = %s", (self.group_id,))
             conn.commit()
 
+    def test_activity_events_record_changes_without_private_text(self):
+        from bot.activity import install_activity_schema
+
+        with self.db.get_connection() as conn:
+            with conn.cursor() as cursor:
+                install_activity_schema(cursor)
+                install_activity_schema(cursor)
+                cursor.execute("SELECT count(*) FROM pg_trigger WHERE tgname LIKE 'game_events_%'")
+                self.assertEqual(cursor.fetchone()[0], 6)
+            conn.commit()
+
+        self.assertTrue(self.db.set_wish(self.group_id, 101, "Секретное пожелание"))
+        self.assertTrue(self.db.set_wish(self.group_id, 101, "Другой тайный подарок"))
+        self.assertTrue(self.db.set_nickname(self.group_id, 101, "Невидимый"))
+        with self.db.get_connection() as conn:
+            with conn.cursor() as cursor:
+                cursor.execute("UPDATE participants SET ready = FALSE WHERE group_id = %s AND user_id = 101",
+                               (self.group_id,))
+            conn.commit()
+        self.assertEqual(self.db.mark_ready(self.group_id, 101), "ready")
+        self.assertEqual(self.db.mark_ready(self.group_id, 101), "already")
+
+        status, match_id = self.rps.create(self.group_id, 101, 102, 100)
+        self.assertEqual(status, "created")
+        self.assertEqual(self.rps.answer(self.group_id, match_id, 102, True), "accepted")
+        self.assertEqual(self.rps.bet(self.group_id, match_id, 103, 101, 50), "saved")
+        self.assertEqual(self.rps.bet(self.group_id, match_id, 103, 101, 75), "saved")
+        with self.db.get_connection() as conn:
+            with conn.cursor() as cursor:
+                cursor.execute("UPDATE rps_matches SET betting_until = CURRENT_TIMESTAMP - INTERVAL '1 second' WHERE id = %s",
+                               (match_id,))
+            conn.commit()
+        self.rps.advance_due(self.group_id)
+        self.assertEqual(self.rps.move(self.group_id, match_id, 101, "rock")[0], "moved")
+        self.assertEqual(self.rps.move(self.group_id, match_id, 102, "scissors")[0], "resolved")
+
+        with self.db.get_connection() as conn:
+            with conn.cursor() as cursor:
+                cursor.execute("""
+                    INSERT INTO chat_messages (group_id, sender_id, recipient_id, kind, body, draw_generation)
+                    VALUES (%s, 101, 102, 'text', 'Секретная переписка', 0)
+                    RETURNING id
+                """, (self.group_id,))
+                message_id = cursor.fetchone()[0]
+                cursor.execute("UPDATE chat_messages SET status = 'sent' WHERE id = %s", (message_id,))
+                cursor.execute("SELECT event_type, details::text FROM game_events WHERE group_id = %s ORDER BY id",
+                               (self.group_id,))
+                events = cursor.fetchall()
+            conn.commit()
+        types = [row[0] for row in events]
+        self.assertEqual(types.count("wish_created"), 1)
+        self.assertEqual(types.count("wish_changed"), 1)
+        self.assertEqual(types.count("player_ready"), 1)
+        self.assertEqual(types.count("rps_resolved"), 1)
+        self.assertEqual(types.count("rps_move_submitted"), 2)
+        self.assertEqual(types.count("rps_bet_created"), 1)
+        self.assertEqual(types.count("rps_bet_changed"), 1)
+        self.assertEqual(types.count("chat_message_sent"), 1)
+        self.assertEqual(types.count("chat_message_delivered"), 1)
+        serialized = str(events)
+        self.assertNotIn("Секретное", serialized)
+        self.assertNotIn("Невидимый", serialized)
+        self.assertNotIn("Секретная переписка", serialized)
+        with self.db.get_connection() as conn:
+            with conn.cursor() as cursor:
+                cursor.execute("""
+                    SELECT actor_id, details->>'choice' FROM game_events
+                    WHERE group_id = %s AND event_type = 'rps_move_submitted' ORDER BY id
+                """, (self.group_id,))
+                self.assertEqual(cursor.fetchall(), [(101, "rock"), (102, "scissors")])
+
+    def test_activity_oracle_bet_history_survives_removal(self):
+        self.assertTrue(self.db.assign_secret_santas(self.group_id))
+        self.assertEqual(self.db.set_oracle_bet(self.group_id, 101, 102, Decimal("12.34"), 1), "saved")
+        self.assertEqual(self.db.set_oracle_bet(self.group_id, 101, 102, Decimal("12.34"), 1), "saved")
+        self.assertEqual(self.db.set_oracle_bet(self.group_id, 101, 102, Decimal("5.00"), 1), "saved")
+        self.assertEqual(self.db.set_oracle_bet(self.group_id, 101, 102, Decimal("0"), 1), "removed")
+        with self.db.get_connection() as conn:
+            with conn.cursor() as cursor:
+                cursor.execute("""
+                    SELECT event_type, draw_generation, details FROM game_events
+                    WHERE group_id = %s AND source_table = 'oracle_bets' ORDER BY id
+                """, (self.group_id,))
+                events = cursor.fetchall()
+        self.assertEqual([row[0] for row in events],
+                         ["oracle_bet_created", "oracle_bet_changed", "oracle_bet_removed"])
+        self.assertTrue(all(row[1] == 1 for row in events))
+        self.assertEqual(events[0][2]["amount_cents"], 1234)
+        self.assertEqual(events[1][2]["amount_cents"], 500)
+
     def test_draw_notices_cover_all_players_and_cancel_stale_delivery(self):
         self.db.single_game_id = self.group_id
         with self.db.get_connection() as conn:
