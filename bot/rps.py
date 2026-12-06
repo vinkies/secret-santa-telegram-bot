@@ -202,7 +202,8 @@ class RpsStore:
                     cursor.execute("SELECT * FROM rps_matches WHERE group_id = %s AND id = %s FOR UPDATE",
                                    (group_id, match_id))
                     match = cursor.fetchone()
-                    if not match or match["status"] != "betting" or match["betting_until"] <= datetime.now(timezone.utc):
+                    if not match or match["status"] not in ("betting", "active") \
+                            or match["expires_at"] <= datetime.now(timezone.utc):
                         return "closed"
                     if user_id in (match["challenger_id"], match["opponent_id"]) or side_id not in (match["challenger_id"], match["opponent_id"]):
                         return "invalid"
