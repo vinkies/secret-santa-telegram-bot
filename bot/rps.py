@@ -82,6 +82,20 @@ class RpsStore:
             logger.error("Could not read duel bet: %s", exc)
             return None
 
+    def get_bets(self, match_id):
+        """Current spectator stakes for the public duel card."""
+        try:
+            with self.db.get_connection() as conn:
+                with conn.cursor(row_factory=dict_row) as cursor:
+                    cursor.execute("""
+                        SELECT bettor_id, side_id, amount_cents FROM rps_bets
+                        WHERE match_id = %s ORDER BY created_at, bettor_id
+                    """, (match_id,))
+                    return cursor.fetchall()
+        except psycopg.Error as exc:
+            logger.error("Could not list duel bets: %s", exc)
+            return []
+
     def create(self, group_id, challenger_id, opponent_id, stake_cents):
         if challenger_id == opponent_id or not 1 <= stake_cents <= MAX_CENTS:
             return "invalid", None
@@ -210,10 +224,12 @@ class RpsStore:
                     balance = self._wallet(cursor, group_id, user_id)
                     if balance is None:
                         return "invalid"
-                    cursor.execute("SELECT amount_cents FROM rps_bets WHERE match_id = %s AND bettor_id = %s",
+                    cursor.execute("SELECT amount_cents, side_id FROM rps_bets WHERE match_id = %s AND bettor_id = %s",
                                    (match_id, user_id))
                     old = cursor.fetchone()
                     old_amount = old["amount_cents"] if old else 0
+                    if amount_cents == old_amount and (amount_cents == 0 or old["side_id"] == side_id):
+                        return "already"
                     delta = amount_cents - old_amount
                     if delta > balance:
                         return "funds"

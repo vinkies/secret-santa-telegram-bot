@@ -365,6 +365,9 @@ class GameDatabaseTest(unittest.TestCase):
             self.assertIn("зачислено $50", notices[103])
             self.assertIn("чистый выигрыш +$25", notices[103])
             self.assertIn("Выплата: $0", notices[104])
+            self.assertIn("Ставки зрителей", notices[101])
+            self.assertIn("— $25 на", notices[101])
+            self.assertIn("— $40 на", notices[101])
             update = SimpleNamespace(effective_user=SimpleNamespace(id=103),
                                      effective_message=SimpleNamespace(reply_text=AsyncMock()),
                                      callback_query=None)
@@ -439,8 +442,17 @@ class GameDatabaseTest(unittest.TestCase):
             asyncio.run(handlers.rps_bet_input(update, context, match_id, 101, "100"))
         self.assertEqual(self.rps.get_bet(match_id, 103)["amount_cents"], 10000)
         self.assertEqual(self.db.get_wallet_balance(self.group_id, 103), Decimal("900"))
+        self.assertNotIn("Ставки зрителей", reply.await_args.args[0])
+        with patch.object(handlers, "db", self.db), patch.object(handlers, "rps", self.rps):
+            self.assertEqual(handlers.rps_bets_summary(
+                handlers.COPY["ru"], self.rps.get_match(self.group_id, match_id)), "")
+        self.assertEqual(self.rps.bet(self.group_id, match_id, 103, 101, 10000), "already")
         self.assertEqual(self.rps.move(self.group_id, match_id, 102, "scissors"), ("resolved", 101))
         self.assertEqual(self.db.get_wallet_balance(self.group_id, 103), Decimal("1100"))
+        with patch.object(handlers, "db", self.db), patch.object(handlers, "rps", self.rps):
+            summary = handlers.rps_bets_summary(handlers.COPY["ru"],
+                                                self.rps.get_match(self.group_id, match_id))
+        self.assertIn("— $100 на", summary)
         update.effective_user.id = 104
         context.user_data["pending"] = f"rps_bet:{match_id}:101"
         with patch.object(handlers, "db", self.db), patch.object(handlers, "rps", self.rps):
