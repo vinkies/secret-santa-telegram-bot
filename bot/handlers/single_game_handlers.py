@@ -25,7 +25,7 @@ COPY = {
         "pending": "🎄 <b>Тайный Санта</b>\n\nВы в игре! Хотите написать пожелание к подарку? Оно необязательно. Когда закончите, нажмите «Готово».\n\n👥 Готовы: {ready}/{total}\n📝 Пожелание: {wish}\n🎭 Ник: {nickname}",
         "ready": "🎄 <b>Тайный Санта</b>\n\n✅ Вы готовы. Ждём жеребьёвку.\n\n👥 Готовы: {ready}/{total}\n📅 Дата: {date}\n💰 Бюджет: {price}\n📝 Пожелание: {wish}\n🎭 Ник: {nickname}",
         "drawn": "🎄 <b>Тайный Санта</b>\n\n🎲 Жеребьёвка проведена.\n\n👥 Готовы: {ready}/{total}\n📅 Дата: {date}\n💰 Бюджет: {price}\n📝 Пожелание: {wish}\n🎭 Ник: {nickname}",
-        "missed": "Жеребьёвка уже проведена. Вы не успели нажать «Готово». Админ может остановить игру и провести новую жеребьёвку.",
+        "missed": "В этой жеребьёвке вам не назначен получатель. Админ может остановить игру и провести новую жеребьёвку.",
         "closed": "Жеребьёвка уже проведена. Новые участники пока не могут вступить.",
         "error": "Не удалось открыть игру. Попробуйте позже.",
         "not_member": "Вы ещё не вступили в игру. Нажмите /start.",
@@ -71,13 +71,12 @@ COPY = {
         "ready_error": "Не удалось сохранить статус.",
         "ready_not_member": "Вы не участвуете в игре.",
         "ready_notice": "✅ {person} теперь готов к игре.",
-        "draw_confirm": "Провести жеребьёвку для {count} готовых участников? После этого вступление закроется.",
-        "draw_few": "Для жеребьёвки нужны хотя бы два готовых участника.",
+        "draw_confirm": "Провести жеребьёвку для всех {count} участников комнаты? После этого вступление закроется.",
+        "draw_few": "Для жеребьёвки нужны хотя бы два участника в комнате.",
         "draw_done": "✅ Жеребьёвка проведена. Уведомления участникам отправляются.",
         "draw_already": "Жеребьёвка уже проведена.",
         "draw_error": "Не удалось провести жеребьёвку.",
-        "draw_notice": "🎲 Жеребьёвка прошла. Нажмите кнопку, чтобы узнать, кому дарить подарок.",
-        "draw_missed_notice": "🎲 Жеребьёвка прошла. Вы пока не в этом раунде: до старта не было отметки «Готово». После остановки игры админ может провести новую жеребьёвку.",
+        "draw_notice": "🎲 Игра началась!\n\n🎁 Вы дарите подарок: <b>{name}</b>\nTelegram: {telegram}\n\nПожелание получателя и кнопки доступны в разделе «Кому дарю». ❄️",
         "draw_notice_status": "\n\n📨 Оповещения: {sent}/{total} приняты Telegram, {pending} в очереди, {failed} не доставлены.",
         "stop_confirm": "⚠️ Остановить игру и отменить жеребьёвку? Назначения в базе будут удалены, но уже полученные сообщения останутся у участников в Telegram. После остановки можно провести новую жеребьёвку.",
         "stop_done": "⏸ Игра остановлена. Назначения отменены; участники и пожелания сохранены. Можно провести новую жеребьёвку.",
@@ -110,14 +109,14 @@ COPY = {
         "exclude_invalid": "Оба участника должны быть в игре и не совпадать.",
         "exclude_forbidden": "Действие доступно только админу.", "exclude_error": "Не удалось изменить запрет.",
         "exclude_removed": "✅ Запрет удалён.", "exclude_remove_error": "Не удалось удалить запрет.",
-        "exclude_impossible": "⚠️ С текущими запретами жеребьёвка для готовых участников невозможна.",
-        "draw_conflict": "С этими запретами невозможно назначить подарок каждому готовому участнику. Измените запреты или состав игроков.",
+        "exclude_impossible": "⚠️ С текущими запретами жеребьёвка для всех участников невозможна.",
+        "draw_conflict": "С этими запретами невозможно назначить подарок каждому участнику. Измените запреты или состав игроков.",
         "remind_before": "⏰ Дедлайн готовности — {deadline} МСК. Если участвуете, нажмите «Готово».",
         "remind_due": "⏰ Дедлайн готовности наступил. Вы всё ещё не готовы. Админ видит ваш статус; вступление пока открыто.",
         "admin_deadline_summary": "⏰ Дедлайн готовности наступил. Ещё не готовы ({count}):\n{people}",
         "prev_button": "‹ Назад", "next_button": "Далее ›",
-        "oracle_button": "🔮 Оракул", "oracle_closed": "🔮 <b>Оракул</b>\n\nСтавки откроются после жеребьёвки. Чтобы участвовать, нажмите «Готово» до её начала.",
-        "oracle_not_ready": "🔮 <b>Оракул</b>\n\nВы не успели нажать «Готово» до жеребьёвки. В этом раунде ставки недоступны.",
+        "oracle_button": "🔮 Оракул", "oracle_closed": "🔮 <b>Оракул</b>\n\nСтавки откроются после жеребьёвки.",
+        "oracle_not_assigned": "🔮 <b>Оракул</b>\n\nВ этой жеребьёвке вам не назначен получатель.",
         "oracle_title": "🔮 <b>Оракул</b>\n\nУгадайте, кто ваш Тайный Санта. Стартовый баланс — $1000, общий с дуэлями. Ставки видите только вы.\n\n💵 В ставках Оракула: ${spent}\n💰 Доступно в кошельке: ${free}\n\nВерная ставка умножается на {multiplier}. Менять ставки можно до открытия итогов админом.",
         "oracle_candidate": "{name} · ${amount}",
         "oracle_bet_prompt": "🔮 <b>Ставка на {name}</b>\n\nСейчас: ${current}. Доступно для этой ставки: ${maximum}.\nОтправьте сумму от 0 до {maximum} (не больше двух знаков после запятой). 0 удаляет ставку.",
@@ -174,7 +173,7 @@ COPY = {
         "pending": "🎄 <b>Secret Santa</b>\n\nYou're in! Want to add a gift wish? It's optional. Tap Done when you're ready.\n\n👥 Ready: {ready}/{total}\n📝 Wish: {wish}\n🎭 Nickname: {nickname}",
         "ready": "🎄 <b>Secret Santa</b>\n\n✅ You're ready. Waiting for the draw.\n\n👥 Ready: {ready}/{total}\n📅 Date: {date}\n💰 Budget: {price}\n📝 Wish: {wish}\n🎭 Nickname: {nickname}",
         "drawn": "🎄 <b>Secret Santa</b>\n\n🎲 The draw is complete.\n\n👥 Ready: {ready}/{total}\n📅 Date: {date}\n💰 Budget: {price}\n📝 Wish: {wish}\n🎭 Nickname: {nickname}",
-        "missed": "The draw has happened. You did not tap Done in time. The admin can stop the game and run a new draw.",
+        "missed": "You have no recipient in this draw. The admin can stop the game and run a new draw.",
         "closed": "The draw is complete. New players cannot join for now.",
         "error": "Could not open the game. Please try again later.",
         "not_member": "You have not joined yet. Tap /start.",
@@ -220,13 +219,12 @@ COPY = {
         "ready_error": "Could not save your status.",
         "ready_not_member": "You're not in the game.",
         "ready_notice": "✅ {person} is now ready to play.",
-        "draw_confirm": "Run the draw for {count} ready players? Registration will then close.",
-        "draw_few": "At least two ready players are needed for the draw.",
+        "draw_confirm": "Run the draw for all {count} players in the room? Registration will then close.",
+        "draw_few": "At least two players must be in the room for the draw.",
         "draw_done": "✅ Draw complete. Player notifications are being sent.",
         "draw_already": "The draw is already complete.",
         "draw_error": "Could not run the draw.",
-        "draw_notice": "🎲 The draw is complete. Tap the button to see your recipient.",
-        "draw_missed_notice": "🎲 The draw is complete. You are not in this round because you did not tap Done before it started. The admin can stop the game and run a new draw.",
+        "draw_notice": "🎲 The game has started!\n\n🎁 Your recipient: <b>{name}</b>\nTelegram: {telegram}\n\nOpen My recipient to see their wish and the game buttons. ❄️",
         "draw_notice_status": "\n\n📨 Notifications: {sent}/{total} accepted by Telegram, {pending} queued, {failed} undelivered.",
         "stop_confirm": "⚠️ Stop the game and cancel the draw? Assignments will be removed from the database, but messages already sent in Telegram will remain. You can run a new draw afterward.",
         "stop_done": "⏸ Game stopped. Assignments canceled; players and wishes kept. You can run a new draw.",
@@ -259,14 +257,14 @@ COPY = {
         "exclude_invalid": "Choose two different players in the game.",
         "exclude_forbidden": "Only the admin can do that.", "exclude_error": "Could not change the exclusion.",
         "exclude_removed": "✅ Exclusion removed.", "exclude_remove_error": "Could not remove the exclusion.",
-        "exclude_impossible": "⚠️ A draw is impossible with these exclusions and ready players.",
-        "draw_conflict": "These exclusions prevent a complete draw for ready players. Change the exclusions or the player list.",
+        "exclude_impossible": "⚠️ A draw is impossible for all players with these exclusions.",
+        "draw_conflict": "These exclusions prevent a complete draw for every player. Change the exclusions or the player list.",
         "remind_before": "⏰ The ready deadline is {deadline} Moscow time. If you're playing, tap Done.",
         "remind_due": "⏰ The ready deadline has passed and you're still not ready. The admin can see your status; registration is still open.",
         "admin_deadline_summary": "⏰ Ready deadline reached. Still waiting for {count}:\n{people}",
         "prev_button": "‹ Previous", "next_button": "Next ›",
-        "oracle_button": "🔮 Oracle", "oracle_closed": "🔮 <b>Oracle</b>\n\nBetting opens after the draw. Tap Done before the draw to take part.",
-        "oracle_not_ready": "🔮 <b>Oracle</b>\n\nYou did not tap Done before the draw. Betting is unavailable in this round.",
+        "oracle_button": "🔮 Oracle", "oracle_closed": "🔮 <b>Oracle</b>\n\nBetting opens after the draw.",
+        "oracle_not_assigned": "🔮 <b>Oracle</b>\n\nYou have no recipient in this draw.",
         "oracle_title": "🔮 <b>Oracle</b>\n\nGuess who your Secret Santa is. Your starting balance is $1000, shared with duels. Only you can see your bets.\n\n💵 Oracle stakes: ${spent}\n💰 Wallet available: ${free}\n\nA correct bet pays {multiplier}×. You can change bets until the admin reveals the results.",
         "oracle_candidate": "{name} · ${amount}",
         "oracle_bet_prompt": "🔮 <b>Bet on {name}</b>\n\nCurrent: ${current}. Available for this bet: ${maximum}.\nSend an amount from 0 to {maximum} (at most two decimal places). Send 0 to remove the bet.",
@@ -364,7 +362,8 @@ async def bot_link(context):
 
 
 async def sync_keyboard(update, context, game, force=False):
-    if game[4] and game[6]:
+    has_assignment = bool(game[4] and db.get_assignment(game_id(), update.effective_user.id))
+    if has_assignment:
         rows = [[t(context, "kb_wish"), t(context, "kb_roster")],
                 [t(context, "kb_result"), t(context, "oracle_button")],
                 [t(context, "kb_santa")], [t(context, "rps_button")]]
@@ -377,9 +376,9 @@ async def sync_keyboard(update, context, game, force=False):
     if admin:
         rows.append([t(context, "stop_button" if game[4] else "draw_button"),
                      t(context, "manage_button")])
-    if not (game[4] and game[6]):
+    if not has_assignment:
         rows.append([t(context, "oracle_button"), t(context, "rps_button")])
-    signature = (lang(context), bool(game[4]), bool(game[6]), admin)
+    signature = (lang(context), bool(game[4]), bool(game[6]), has_assignment, admin)
     if not force and context.user_data.get("keyboard_signature") == signature:
         return
     context.user_data["keyboard_signature"] = signature
@@ -402,9 +401,10 @@ async def card(update, context, note=None, force_keyboard=False):
                   wish=html.escape(wish[:160]) if wish else t(context, "not_set"),
                   nickname=html.escape(f"{emoji} {nickname or update.effective_user.first_name or update.effective_user.id}")
                   if emoji else html.escape(nickname) if nickname else t(context, "not_set"))
-    key = "drawn" if assigned and ready else "ready" if ready else "pending"
+    has_assignment = bool(assigned and db.get_assignment(game_id(), update.effective_user.id))
+    key = "drawn" if has_assignment else "ready" if ready else "pending"
     text = t(context, key, **params)
-    if assigned and not ready:
+    if assigned and not has_assignment:
         text += "\n\n" + t(context, "missed")
     if is_admin(update.effective_user.id):
         text += t(context, "owner_link", link=html.escape(await bot_link(context)))
@@ -660,14 +660,16 @@ async def result(update, context):
 
 
 def oracle_players(user_id):
-    return [person for person in db.get_room_participants(game_id()) if person[4] and person[0] != user_id]
+    assigned = {person[0] for person in db.get_participants(game_id()) if person[3] is not None}
+    return [person for person in db.get_room_participants(game_id())
+            if person[0] in assigned and person[0] != user_id]
 
 
 async def oracle_panel(update, context, note=None, page=0):
     user_id = update.effective_user.id
     state = db.get_oracle_state(game_id(), user_id)
-    if not state or not state["is_assigned"] or not state["ready"]:
-        key = "oracle_not_ready" if state and state["is_assigned"] else "oracle_closed"
+    if not state or not state["is_assigned"] or not state["participant_assigned"]:
+        key = "oracle_not_assigned" if state and state["is_assigned"] else "oracle_closed"
         await render(update, t(context, key), [[button(context, "back_button", "card")]])
         return
     bets = db.get_oracle_bets(game_id(), state["draw_generation"], user_id)
@@ -713,7 +715,7 @@ async def oracle_panel(update, context, note=None, page=0):
 async def oracle_bet_prompt(update, context, generation, candidate_id):
     user_id = update.effective_user.id
     state = db.get_oracle_state(game_id(), user_id)
-    if not state or not state["is_assigned"] or not state["ready"]:
+    if not state or not state["is_assigned"] or not state["participant_assigned"]:
         await card(update, context, t(context, "oracle_closed"))
         return
     if state["draw_generation"] != generation:
@@ -784,7 +786,7 @@ async def reveal_oracle(update, context, confirm=False):
     status = db.reveal_oracle(game_id(), update.effective_user.id)
     if status == "revealed":
         await card(update, context, t(context, "oracle_reveal_done"))
-        await notify_all(context, "oracle_reveal_notice", ready_only=True)
+        await notify_all(context, "oracle_reveal_notice")
     else:
         await card(update, context, t(context, "oracle_reveal_" + status
                                       if status in ("already", "closed", "error") else "admin_only"))
@@ -1078,8 +1080,8 @@ async def notify_ready(context, user_id):
             logger.warning("Could not notify player %s: %s", person[0], exc)
 
 
-async def notify_all(context, key, ready_only=False):
-    people = db.get_ready_participants(game_id()) if ready_only else db.get_room_participants(game_id())
+async def notify_all(context, key):
+    people = db.get_room_participants(game_id())
     for person in people:
         try:
             user_lang = context.application.user_data.get(person[0], {}).get("lang", "ru")
@@ -1102,15 +1104,20 @@ async def deliver_draw_notifications(application, limit=50):
         user_id = notice["user_id"]
         user_lang = application.user_data.get(user_id, {}).get("lang", "ru")
         copy = COPY[user_lang if user_lang in COPY else "ru"]
-        if notice["was_ready"]:
-            text = copy["draw_notice"]
-            action, label = "result", copy["result_button"]
-        else:
-            text = copy["draw_missed_notice"]
-            action, label = "roster", copy["kb_roster"]
+        assignment = db.get_assignment(game_id(), user_id)
+        if not assignment or not db.is_group_assigned(game_id()):
+            db.finish_draw_notification(notice, error="assignment is no longer active", permanent=True)
+            continue
+        recipient = next((p for p in db.get_room_participants(game_id()) if p[0] == assignment[0]), None)
+        display, real = person_identity(recipient) if recipient else (
+            html.escape(assignment[2] or str(assignment[0])),
+            html.escape("@" + assignment[1] if assignment[1] else str(assignment[0])))
+        text = copy["draw_notice"].format(name=display, telegram=real)
+        action, label = "result", copy["result_button"]
         markup = InlineKeyboardMarkup([[InlineKeyboardButton(label, callback_data=f"ui:{action}")]])
         try:
-            sent = await application.bot.send_message(user_id, text, reply_markup=markup)
+            sent = await application.bot.send_message(user_id, text,
+                                                      parse_mode=ParseMode.HTML, reply_markup=markup)
             db.finish_draw_notification(notice, message_id=sent.message_id)
             delivered += 1
         except (Forbidden, BadRequest) as exc:
@@ -1253,7 +1260,7 @@ async def chat_delivery_loop(application):
 
 async def relay(update, context, message):
     game = member(update.effective_user.id)
-    if not game or not game[4] or not game[6]:
+    if not game or not game[4] or not db.get_assignment(game_id(), update.effective_user.id):
         return "assignment_wait"
     if not 1 <= len(message) <= 2000:
         return "message_invalid"
@@ -1288,7 +1295,7 @@ async def send_reaction(update, context, parts):
         await query.answer(t(context, "reaction_unavailable"), show_alert=True)
         return
     game = member(update.effective_user.id)
-    assignment = db.get_assignment(game_id(), update.effective_user.id) if game and game[4] and game[6] else None
+    assignment = db.get_assignment(game_id(), update.effective_user.id) if game and game[4] else None
     if not assignment or assignment[0] != recipient_id:
         await query.answer(t(context, "reaction_unavailable"), show_alert=True)
         return
@@ -1321,7 +1328,7 @@ async def prompt(update, context, action):
     if action in ("date", "price", "deadline") and not is_admin(update.effective_user.id):
         await card(update, context, t(context, "admin_only"))
         return
-    if action == "message" and not (game and game[4] and game[6]):
+    if action == "message" and not (game and game[4] and db.get_assignment(game_id(), update.effective_user.id)):
         await card(update, context, t(context, "assignment_wait"))
         return
     context.user_data["pending"] = action
@@ -1416,7 +1423,7 @@ async def draw(update, context, confirm=False):
     if db.is_group_assigned(game_id()):
         await card(update, context, t(context, "draw_already"))
         return
-    count = len(db.get_ready_participants(game_id()))
+    count = len(db.get_room_participants(game_id()))
     if count < 2:
         await card(update, context, t(context, "draw_few"))
         return
@@ -1512,7 +1519,7 @@ async def ui_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
             elif action == "exclude_add":
                 status = db.add_excluded_pair(update.effective_user.id, int(parts[2]), int(parts[3]))
                 note = t(context, "exclude_" + status)
-                if status == "added" and len(db.get_ready_participants(game_id())) >= 2 and not db.can_assign_single_game():
+                if status == "added" and len(db.get_room_participants(game_id())) >= 2 and not db.can_assign_single_game():
                     note += "\n" + t(context, "exclude_impossible")
                 await excluded_pairs_panel(update, context, note=note)
             else:
