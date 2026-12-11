@@ -15,7 +15,7 @@ from telegram.ext import ContextTypes
 from bot.compliments import wish_compliment
 from bot.broadcasts import MAX_BROADCAST_LENGTH
 from bot.oracle import cents, money, parse_stake
-from bot.rps import MOVES
+from bot.rps import DRAW_SIDE_ID, MOVES
 from bot.utils import db, rps, broadcasts
 
 logger = logging.getLogger(__name__)
@@ -36,7 +36,7 @@ COPY = {
         "owner_link": "\n\n🔗 Ссылка для приглашения: {link}",
         "roster": "👥 <b>Участники ({total})</b>\n\n{people}",
         "roster_empty": "Пока никого нет.",
-        "roster_line": "{status} {name} · Telegram: {telegram}",
+        "roster_line": "{status} {name} · Telegram: {telegram} · 💵 ${balance}",
         "wish_prompt": "📝 Напишите пожелание одним сообщением (до 1000 символов).",
         "nick_prompt": "🎭 Напишите ник (до 40 символов). В списке рядом с ним будет ваше имя Telegram.",
         "date_prompt": "📅 Напишите дату в формате ГГГГ-ММ-ДД.",
@@ -151,7 +151,7 @@ COPY = {
         "oracle_reveal_closed": "Сначала проведите жеребьёвку.",
         "oracle_reveal_error": "Не удалось открыть итоги. Попробуйте позже.",
         "rps_button": "✊ Камень, ножницы, бумага",
-        "rps_title": "✊ <b>Камень, ножницы, бумага</b>\n\n💰 Общий баланс с Оракулом: ${balance}\n\nВызовите любого участника. Оба игрока ставят одинаковую сумму. На ответ даётся час; после принятия начинается новый час на бой. Через 60 секунд после принятия игроки смогут выбрать ход. Зрители ставят до завершения боя, ходы остаются скрытыми до результата. Победитель получает двойную ставку, угадавший зритель — тоже. При ничьей или истечении времени все ставки возвращаются. Деньги виртуальные.",
+        "rps_title": "✊ <b>Камень, ножницы, бумага</b>\n\n💰 Общий баланс с Оракулом: ${balance}\n\nВызовите любого участника. Оба игрока ставят одинаковую сумму. На ответ даётся час; после принятия начинается новый час на бой. Через 60 секунд после принятия игроки смогут выбрать ход. Зрители могут поставить на любого игрока или на ничью до завершения боя. Верная ставка зрителя получает 2×, неверная проигрывает. При ничьей ставки игроков возвращаются; при таймауте возвращаются все ставки. Деньги виртуальные.",
         "rps_new": "➕ Вызвать игрока", "rps_pick": "Выберите соперника. Он получит приглашение с вашей ставкой.",
         "rps_challenge_prompt": "✊ Вызов для {name}\n\nВаш баланс: ${balance}. Отправьте ставку от $0.01 до доступного баланса. Соперник должен подтвердить такую же ставку.",
         "rps_bet_prompt": "🎟 Ставка на {name}\n\nСтавки принимаются до завершения боя или его отмены по таймеру. Уже поставлено: ${current}. Можно поставить до ${maximum}. Отправьте сумму; 0 отменяет ставку до завершения боя.",
@@ -171,8 +171,10 @@ COPY = {
         "rps_invite": "✊ <b>Вызов на дуэль #{id}</b>\n\n{challenger} предлагает сыграть в камень, ножницы, бумагу. Ставка каждого: ${stake}. Срок ответа — 1 час. После принятия на бой будет ещё 1 час.",
         "rps_accept": "✅ Принять", "rps_decline": "✖️ Отклонить", "rps_cancel": "✖️ Отменить вызов",
         "rps_accepted": "✅ Вызов принят. Ставки игроков списаны. Через 60 секунд выбирайте ход; ставки зрителей открыты до результата.",
-        "rps_betting_notice": "🎟 <b>Дуэль #{id}: ставки открыты до результата</b>\n\n{challenger} против {opponent}. Ставка каждого: ${stake}. Зрители могут угадать победителя и поставить из общего кошелька. Ходы игроков начнутся через 60 секунд; ставки принимаются до окончания боя.",
+        "rps_betting_notice": "🎟 <b>Дуэль #{id}: ставки открыты до результата</b>\n\n{challenger} против {opponent}. Ставка каждого: ${stake}. Зрители могут поставить на победителя или ничью из общего кошелька; верный исход приносит 2×. Ходы игроков начнутся через 60 секунд; ставки принимаются до окончания боя.",
         "rps_bet_button": "🎟 Поставить на {name}",
+        "rps_bet_button_draw": "🎟 Поставить на ничью · 2×",
+        "rps_side_draw": "ничью",
         "rps_bet_saved": "✅ Ставка зрителя сохранена.", "rps_bet_removed": "✅ Ставка зрителя отменена.",
         "rps_bet_unchanged": "Ставка не изменилась.",
         "rps_bets_heading": "\n\n🎟 <b>Ставки зрителей</b>",
@@ -180,8 +182,9 @@ COPY = {
         "rps_bets_empty": "\n\n🎟 Ставок зрителей не было.",
         "rps_active_notice": "✊ Дуэль #{id}: выберите камень, ножницы или бумагу. Ставки зрителей открыты до результата, ходы увидят только после выбора обоих игроков.",
         "rps_moved": "✅ Ход сохранён. Ждём соперника.",
-        "rps_result_notice": "🏁 <b>Дуэль #{id} завершена</b>\n\n{challenger}: {challenger_move}\n{opponent}: {opponent_move}\n\n{result}\nСтавка игроков: ${stake}. Зрители, угадавшие победителя, получили двойную ставку; при ничьей всем вернули деньги.",
-        "rps_win": "🏆 Победитель: {name}", "rps_tie": "🤝 Ничья — все ставки возвращены.",
+        "rps_result_notice": "🏁 <b>Дуэль #{id} завершена</b>\n\n{challenger}: {challenger_move}\n{opponent}: {opponent_move}\n\n{result}\nСтавка игроков: ${stake}. Верные ставки зрителей оплачены 2×.",
+        "rps_win": "🏆 Победитель: {name}", "rps_tie": "🤝 Ничья — ставки игроков возвращены. Ставки зрителей на ничью выиграли 2×.",
+        "rps_tie_legacy": "🤝 Ничья — все ставки возвращены.",
         "rps_expired_notice": "⌛ Дуэль #{id} отменена: прошёл час после принятия. Ставки игроков и зрителей возвращены.",
         "rps_invite_expired_notice": "⌛ Вызов на дуэль #{id} отменён: соперник не ответил за час. Деньги не списывались.",
         "rps_declined_notice": "✖️ Дуэль #{id} отклонена.", "rps_cancelled_notice": "✖️ Дуэль #{id} отменена.",
@@ -209,7 +212,7 @@ COPY = {
         "owner_link": "\n\n🔗 Invite link: {link}",
         "roster": "👥 <b>Players ({total})</b>\n\n{people}",
         "roster_empty": "No players yet.",
-        "roster_line": "{status} {name} · Telegram: {telegram}",
+        "roster_line": "{status} {name} · Telegram: {telegram} · 💵 ${balance}",
         "wish_prompt": "📝 Send a gift wish in one message (up to 1000 characters).",
         "nick_prompt": "🎭 Send a nickname (up to 40 characters). Your Telegram identity will appear beside it.",
         "date_prompt": "📅 Send the date as YYYY-MM-DD.",
@@ -324,7 +327,7 @@ COPY = {
         "oracle_reveal_closed": "Run the draw first.",
         "oracle_reveal_error": "Could not reveal results. Please try again.",
         "rps_button": "✊ Rock, paper, scissors",
-        "rps_title": "✊ <b>Rock, paper, scissors</b>\n\n💰 Balance shared with Oracle: ${balance}\n\nChallenge any player. Both players stake the same amount. The opponent has one hour to reply; acceptance starts a new one-hour duel timer. Players can choose moves 60 seconds after acceptance. Spectators can bet until the duel ends; moves stay hidden until the result. The duel winner receives twice their stake; correct spectator bets also pay 2×. Ties and timeouts refund every stake. All money is virtual.",
+        "rps_title": "✊ <b>Rock, paper, scissors</b>\n\n💰 Balance shared with Oracle: ${balance}\n\nChallenge any player. Both players stake the same amount. The opponent has one hour to reply; acceptance starts a new one-hour duel timer. Players can choose moves 60 seconds after acceptance. Spectators can bet on either player or a draw until the duel ends. Correct spectator bets pay 2×; losing bets pay nothing. A draw refunds player stakes; a timeout refunds all stakes. All money is virtual.",
         "rps_new": "➕ Challenge a player", "rps_pick": "Choose an opponent. They will receive your challenge and stake.",
         "rps_challenge_prompt": "✊ Challenge {name}\n\nYour balance: ${balance}. Send a stake from $0.01 up to your available balance. Your opponent must match it.",
         "rps_bet_prompt": "🎟 Bet on {name}\n\nBets stay open until the duel finishes or times out. Current bet: ${current}. Maximum: ${maximum}. Send an amount; 0 cancels your bet before the duel ends.",
@@ -344,8 +347,10 @@ COPY = {
         "rps_invite": "✊ <b>Duel challenge #{id}</b>\n\n{challenger} invites you to play rock, paper, scissors. Each player stakes ${stake}. Reply within one hour. Acceptance starts a new one-hour duel timer.",
         "rps_accept": "✅ Accept", "rps_decline": "✖️ Decline", "rps_cancel": "✖️ Cancel challenge",
         "rps_accepted": "✅ Challenge accepted. Both player stakes are held. Choose your move after 60 seconds; spectator bets stay open until the result.",
-        "rps_betting_notice": "🎟 <b>Duel #{id}: bets open until the result</b>\n\n{challenger} versus {opponent}. Each stakes ${stake}. Spectators can bet on a winner from their shared wallet. Moves start after 60 seconds; bets stay open until the duel ends.",
+        "rps_betting_notice": "🎟 <b>Duel #{id}: bets open until the result</b>\n\n{challenger} versus {opponent}. Each stakes ${stake}. Spectators can bet on either winner or a draw from their shared wallet; a correct outcome pays 2×. Moves start after 60 seconds; bets stay open until the duel ends.",
         "rps_bet_button": "🎟 Bet on {name}",
+        "rps_bet_button_draw": "🎟 Bet on a draw · 2×",
+        "rps_side_draw": "a draw",
         "rps_bet_saved": "✅ Spectator bet saved.", "rps_bet_removed": "✅ Spectator bet removed.",
         "rps_bet_unchanged": "Your bet did not change.",
         "rps_bets_heading": "\n\n🎟 <b>Spectator bets</b>",
@@ -353,8 +358,9 @@ COPY = {
         "rps_bets_empty": "\n\n🎟 No spectator bets were placed.",
         "rps_active_notice": "✊ Duel #{id}: choose rock, paper or scissors. Spectator bets stay open until the result; moves stay hidden until both players choose.",
         "rps_moved": "✅ Move saved. Waiting for your opponent.",
-        "rps_result_notice": "🏁 <b>Duel #{id} finished</b>\n\n{challenger}: {challenger_move}\n{opponent}: {opponent_move}\n\n{result}\nPlayer stake: ${stake}. Correct spectator bets paid 2×; ties refunded everyone.",
-        "rps_win": "🏆 Winner: {name}", "rps_tie": "🤝 Tie — all stakes refunded.",
+        "rps_result_notice": "🏁 <b>Duel #{id} finished</b>\n\n{challenger}: {challenger_move}\n{opponent}: {opponent_move}\n\n{result}\nPlayer stake: ${stake}. Correct spectator bets paid 2×.",
+        "rps_win": "🏆 Winner: {name}", "rps_tie": "🤝 Draw — player stakes refunded. Spectator draw bets won 2×.",
+        "rps_tie_legacy": "🤝 Draw — all stakes refunded.",
         "rps_expired_notice": "⌛ Duel #{id} was cancelled one hour after acceptance. Player and spectator stakes were refunded.",
         "rps_invite_expired_notice": "⌛ Duel challenge #{id} was cancelled: no reply within one hour. No money was taken.",
         "rps_declined_notice": "✖️ Duel #{id} was declined.", "rps_cancelled_notice": "✖️ Duel #{id} was cancelled.",
@@ -680,13 +686,20 @@ async def exclude_second_panel(update, context, first_id, page=0):
 
 async def roster(update, context):
     people = db.get_room_participants(game_id())
+    balances = db.get_room_wallet_balances(game_id())
+    if balances is None:
+        await render(update, t(context, "error"))
+        return
     lines = []
     for i, person in enumerate(people[:40], 1):
         display, real = person_identity(person)
-        lines.append(f"{i}. " + t(context, "roster_line", status="✅" if person[4] else "⏳",
-                                    name=display, telegram=real))
-    if len(people) > 40:
-        lines.append(f"… +{len(people) - 40}")
+        line = f"{i}. " + t(context, "roster_line", status="✅" if person[4] else "⏳",
+                             name=display, telegram=real, balance=money(balances[person[0]]))
+        if sum(len(existing) + 1 for existing in lines) + len(line) > 3500:
+            break
+        lines.append(line)
+    if len(people) > len(lines):
+        lines.append(f"… +{len(people) - len(lines)}")
     await render(update, t(context, "roster", total=len(people),
                            people="\n".join(lines) or t(context, "roster_empty")),
                  [[button(context, "back_button", "card")]])
@@ -870,6 +883,10 @@ def rps_button_name(user_id):
     return player_button_name(person) if person else str(user_id)
 
 
+def rps_side_name(copy, side_id):
+    return copy["rps_side_draw"] if side_id == DRAW_SIDE_ID else rps_person(side_id)
+
+
 def rps_bet_result(copy, match, bet):
     """Describe the recorded payout, not an assumed payout from the winner."""
     if not bet or match["status"] not in ("resolved", "expired"):
@@ -879,7 +896,7 @@ def rps_bet_result(copy, match, bet):
     if payout > stake:
         return copy["rps_bet_won"].format(stake=rps_amount(stake), payout=rps_amount(payout),
                                            profit=rps_amount(payout - stake))
-    if payout == stake and (match["status"] == "expired" or match["winner_id"] is None):
+    if payout == stake:
         return copy["rps_bet_refunded"].format(stake=rps_amount(stake), payout=rps_amount(payout))
     return copy["rps_bet_lost"].format(stake=rps_amount(stake))
 
@@ -895,7 +912,7 @@ def rps_bets_summary(copy, match):
     for bet in bets:
         text += copy["rps_bet_row"].format(bettor=rps_person(bet["bettor_id"]),
                                             amount=rps_amount(bet["amount_cents"]),
-                                            side=rps_person(bet["side_id"]))
+                                            side=rps_side_name(copy, bet["side_id"]))
     return text
 
 
@@ -925,8 +942,13 @@ async def rps_panel(update, context, note=None):
 async def rps_pick_player(update, context, page=0):
     people = [person for person in db.get_room_participants(game_id())
               if person[0] != update.effective_user.id]
+    balances = db.get_room_wallet_balances(game_id())
+    if balances is None:
+        await rps_panel(update, context, t(context, "rps_error"))
+        return
     page = max(0, min(page, max(0, (len(people) - 1) // 8)))
-    rows = [[InlineKeyboardButton(player_button_name(person), callback_data=f"ui:rps_challenge:{person[0]}")]
+    rows = [[InlineKeyboardButton(f"{player_button_name(person)[:38]} · ${money(balances[person[0]])}"[:60],
+                                callback_data=f"ui:rps_challenge:{person[0]}")]
             for person in people[page * 8:(page + 1) * 8]]
     nav = []
     if page:
@@ -989,14 +1011,15 @@ async def rps_match_panel(update, context, match_id, note=None):
     bet = rps.get_bet(match_id, user_id)
     if bet:
         text += t(context, "rps_bet_info", amount=rps_amount(bet["amount_cents"]),
-                  name=rps_person(bet["side_id"]))
+                  name=rps_side_name(COPY[lang(context)], bet["side_id"]))
         personal_result = rps_bet_result(COPY[lang(context)], match, bet)
         if personal_result:
             text += "\n\n" + personal_result
     text += rps_bets_summary(COPY[lang(context)], match)
     if match["status"] == "resolved":
         victor = match["winner_id"]
-        result_text = t(context, "rps_win", name=rps_person(victor)) if victor else t(context, "rps_tie")
+        result_text = (t(context, "rps_win", name=rps_person(victor)) if victor else
+                       t(context, "rps_tie" if match["draw_bets_enabled"] else "rps_tie_legacy"))
         text += "\n\n" + t(context, "rps_result_notice", id=match_id,
                             challenger=rps_person(match["challenger_id"]),
                             opponent=rps_person(match["opponent_id"]),
@@ -1016,6 +1039,8 @@ async def rps_match_panel(update, context, match_id, note=None):
         for side in (match["challenger_id"], match["opponent_id"]):
             rows.append([InlineKeyboardButton(t(context, "rps_bet_button", name=rps_button_name(side))[:55],
                                               callback_data=f"ui:rps_bet:{match_id}:{side}")])
+        if match["draw_bets_enabled"]:
+            rows.append([button(context, "rps_bet_button_draw", f"rps_bet:{match_id}:{DRAW_SIDE_ID}")])
     elif match["status"] == "active" and user_id in (match["challenger_id"], match["opponent_id"]):
         own_move = match["challenger_move"] if user_id == match["challenger_id"] else match["opponent_move"]
         if not own_move:
@@ -1032,7 +1057,8 @@ async def rps_bet_prompt(update, context, match_id, side_id):
     user_id = update.effective_user.id
     if not match or match["status"] not in ("betting", "active") or datetime.now(timezone.utc) >= match["expires_at"] \
             or user_id in (match["challenger_id"], match["opponent_id"]) \
-            or side_id not in (match["challenger_id"], match["opponent_id"]):
+            or side_id not in ((match["challenger_id"], match["opponent_id"], DRAW_SIDE_ID)
+                               if match["draw_bets_enabled"] else (match["challenger_id"], match["opponent_id"])):
         await rps_match_panel(update, context, match_id, t(context, "rps_closed"))
         return
     balance = db.get_wallet_balance(game_id(), user_id)
@@ -1042,7 +1068,7 @@ async def rps_bet_prompt(update, context, match_id, side_id):
         return
     current = Decimal(bet["amount_cents"]) / 100 if bet else Decimal("0")
     context.user_data["pending"] = f"rps_bet:{match_id}:{side_id}"
-    await render(update, t(context, "rps_bet_prompt", name=rps_person(side_id), current=money(current),
+    await render(update, t(context, "rps_bet_prompt", name=rps_side_name(COPY[lang(context)], side_id), current=money(current),
                            maximum=money(balance + current)),
                  [[button(context, "cancel_button", f"rps_match:{match_id}")]])
 
@@ -1082,7 +1108,7 @@ async def rps_notify(application, match_id, key, all_players=False):
                                     stake=rps_amount(match["stake_cents"]))
         elif key == "rps_result_notice":
             result_text = (copy["rps_win"].format(name=rps_person(match["winner_id"]))
-                           if match["winner_id"] else copy["rps_tie"])
+                           if match["winner_id"] else copy["rps_tie" if match["draw_bets_enabled"] else "rps_tie_legacy"])
             body = copy[key].format(id=match_id, challenger=rps_person(match["challenger_id"]),
                                     opponent=rps_person(match["opponent_id"]),
                                     challenger_move=RPS_LABELS[match["challenger_move"]],

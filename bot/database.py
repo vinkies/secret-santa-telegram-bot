@@ -329,6 +329,7 @@ class Database:
                         challenger_move TEXT CHECK (challenger_move IN ('rock', 'paper', 'scissors')),
                         opponent_move TEXT CHECK (opponent_move IN ('rock', 'paper', 'scissors')),
                         winner_id BIGINT,
+                        draw_bets_enabled BOOLEAN NOT NULL DEFAULT TRUE,
                         betting_until TIMESTAMPTZ,
                         expires_at TIMESTAMPTZ NOT NULL DEFAULT (CURRENT_TIMESTAMP + INTERVAL '1 hour'),
                         created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -348,6 +349,8 @@ class Database:
                     )
                 """)
                 cursor.execute("CREATE INDEX IF NOT EXISTS rps_matches_group_status_idx ON rps_matches (group_id, status, created_at DESC)")
+                cursor.execute("ALTER TABLE rps_matches ADD COLUMN IF NOT EXISTS draw_bets_enabled BOOLEAN NOT NULL DEFAULT FALSE")
+                cursor.execute("ALTER TABLE rps_matches ALTER COLUMN draw_bets_enabled SET DEFAULT TRUE")
                 cursor.execute("""
                     ALTER TABLE rps_matches ALTER COLUMN expires_at
                     SET DEFAULT (CURRENT_TIMESTAMP + INTERVAL '1 hour')
@@ -1142,6 +1145,22 @@ class Database:
                     return Decimal(balance) / 100
         except psycopg.Error as exc:
             logger.error("Could not read game wallet: %s", exc)
+            return None
+
+    def get_room_wallet_balances(self, group_id: int):
+        """Available balances for the public room roster in one query."""
+        try:
+            with self.get_connection() as conn:
+                with conn.cursor() as cursor:
+                    cursor.execute("""
+                        SELECT p.user_id, COALESCE(w.balance_cents, 100000)
+                        FROM participants p LEFT JOIN game_wallets w
+                          ON w.group_id = p.group_id AND w.user_id = p.user_id
+                        WHERE p.group_id = %s
+                    """, (group_id,))
+                    return {user_id: Decimal(cents) / 100 for user_id, cents in cursor.fetchall()}
+        except psycopg.Error as exc:
+            logger.error("Could not read room wallets: %s", exc)
             return None
 
     def set_oracle_bet(self, group_id: int, bettor_id: int, candidate_id: int, amount: Decimal,

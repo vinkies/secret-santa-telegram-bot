@@ -474,7 +474,14 @@ class GameDatabaseTest(unittest.TestCase):
     def test_tie_and_timeout_refund_everyone(self):
         status, match_id = self.rps.create(self.group_id, 101, 102, 5000)
         self.assertEqual(status, "created")
+        with self.db.get_connection() as conn:
+            with conn.cursor() as cursor:
+                cursor.execute("UPDATE rps_matches SET draw_bets_enabled = FALSE WHERE id = %s", (match_id,))
+            conn.commit()
+        self.db.init_db()
+        self.assertFalse(self.rps.get_match(self.group_id, match_id)["draw_bets_enabled"])
         self.assertEqual(self.rps.answer(self.group_id, match_id, 102, True), "accepted")
+        self.assertEqual(self.rps.bet(self.group_id, match_id, 103, 0, 1000), "invalid")
         self.assertEqual(self.rps.bet(self.group_id, match_id, 103, 101, 1000), "saved")
         self.close_betting(match_id)
         self.assertEqual(self.rps.move(self.group_id, match_id, 101, "paper")[0], "moved")
@@ -502,6 +509,89 @@ class GameDatabaseTest(unittest.TestCase):
         self.assertEqual(self.db.get_wallet_balance(self.group_id, 101), Decimal("1000"))
         self.assertEqual(self.db.get_wallet_balance(self.group_id, 102), Decimal("1000"))
         self.assertEqual(self.db.get_wallet_balance(self.group_id, 103), Decimal("1000"))
+
+    def test_draw_bet_pays_twice_and_roster_shows_available_balances(self):
+        from bot.handlers import single_game_handlers as handlers
+
+        status, match_id = self.rps.create(self.group_id, 101, 102, 5000)
+        self.assertEqual(status, "created")
+        self.assertTrue(self.rps.get_match(self.group_id, match_id)["draw_bets_enabled"])
+        self.assertEqual(self.rps.answer(self.group_id, match_id, 102, True), "accepted")
+        self.assertEqual(self.rps.bet(self.group_id, match_id, 103, 0, 1000), "saved")
+        self.assertEqual(self.rps.bet(self.group_id, match_id, 103, 0, 1000), "already")
+        self.assertEqual(self.rps.bet(self.group_id, match_id, 103, 101, 1000), "saved")
+        self.assertEqual(self.rps.bet(self.group_id, match_id, 103, 0, 1000), "saved")
+        self.assertEqual(self.rps.bet(self.group_id, match_id, 104, 101, 2000), "saved")
+        self.assertEqual(self.db.get_room_wallet_balances(self.group_id), {
+            101: Decimal("950"), 102: Decimal("950"),
+            103: Decimal("990"), 104: Decimal("980"),
+        })
+
+        self.db.single_game_id = self.group_id
+        update = SimpleNamespace(effective_user=SimpleNamespace(id=103),
+                                 effective_message=SimpleNamespace(reply_text=AsyncMock()), callback_query=None)
+        context = SimpleNamespace(user_data={})
+        with patch.object(handlers, "db", self.db), patch.object(handlers, "rps", self.rps):
+            asyncio.run(handlers.roster(update, context))
+            roster_text = update.effective_message.reply_text.await_args.args[0]
+            self.assertIn("💵 $990", roster_text)
+            self.assertIn("💵 $980", roster_text)
+            asyncio.run(handlers.rps_match_panel(update, context, match_id))
+            args = update.effective_message.reply_text.await_args
+            self.assertIn("на ничью", args.args[0])
+            self.assertNotIn("Ставки зрителей", args.args[0])
+            buttons = [button.text for row in args.kwargs["reply_markup"].inline_keyboard for button in row]
+            self.assertIn("🎟 Поставить на ничью · 2×", buttons)
+            self.assertEqual(handlers.rps_bets_summary(handlers.COPY["ru"],
+                                                       self.rps.get_match(self.group_id, match_id)), "")
+            asyncio.run(handlers.rps_pick_player(update, context))
+            picker = update.effective_message.reply_text.await_args.kwargs["reply_markup"]
+            self.assertTrue(any("$950" in button.text for row in picker.inline_keyboard for button in row))
+
+        self.close_betting(match_id)
+        self.assertEqual(self.rps.move(self.group_id, match_id, 101, "paper"), ("moved", None))
+        self.assertEqual(self.rps.move(self.group_id, match_id, 102, "paper"), ("resolved", None))
+        self.assertEqual(self.rps.move(self.group_id, match_id, 102, "paper")[0], "closed")
+        self.assertEqual(self.db.get_wallet_balance(self.group_id, 101), Decimal("1000"))
+        self.assertEqual(self.db.get_wallet_balance(self.group_id, 102), Decimal("1000"))
+        self.assertEqual(self.db.get_wallet_balance(self.group_id, 103), Decimal("1010"))
+        self.assertEqual(self.db.get_wallet_balance(self.group_id, 104), Decimal("980"))
+        self.assertEqual(self.rps.get_bet(match_id, 103)["payout_cents"], 2000)
+        self.assertEqual(self.rps.get_bet(match_id, 104)["payout_cents"], 0)
+        with patch.object(handlers, "db", self.db), patch.object(handlers, "rps", self.rps):
+            summary = handlers.rps_bets_summary(handlers.COPY["ru"],
+                                                self.rps.get_match(self.group_id, match_id))
+            self.assertIn("$10 на ничью", summary)
+            self.assertIn("выиграла: зачислено $20", handlers.rps_bet_result(
+                handlers.COPY["ru"], self.rps.get_match(self.group_id, match_id),
+                self.rps.get_bet(match_id, 103)))
+            self.assertIn("Выплата: $0", handlers.rps_bet_result(
+                handlers.COPY["ru"], self.rps.get_match(self.group_id, match_id),
+                self.rps.get_bet(match_id, 104)))
+
+    def test_draw_bet_loses_on_player_win_and_refunds_on_timeout(self):
+        _, match_id = self.rps.create(self.group_id, 101, 102, 1000)
+        self.assertEqual(self.rps.answer(self.group_id, match_id, 102, True), "accepted")
+        self.close_betting(match_id)
+        self.assertEqual(self.rps.move(self.group_id, match_id, 101, "rock"), ("moved", None))
+        self.assertEqual(self.rps.bet(self.group_id, match_id, 103, 0, 2000), "saved")
+        self.assertEqual(self.rps.move(self.group_id, match_id, 102, "scissors"), ("resolved", 101))
+        self.assertEqual(self.db.get_wallet_balance(self.group_id, 103), Decimal("980"))
+        self.assertEqual(self.rps.get_bet(match_id, 103)["payout_cents"], 0)
+
+        _, match_id = self.rps.create(self.group_id, 101, 102, 1000)
+        self.assertEqual(self.rps.answer(self.group_id, match_id, 102, True), "accepted")
+        self.assertEqual(self.rps.bet(self.group_id, match_id, 103, 0, 3000), "saved")
+        with self.db.get_connection() as conn:
+            with conn.cursor() as cursor:
+                cursor.execute("UPDATE rps_matches SET expires_at = CURRENT_TIMESTAMP - INTERVAL '1 second' WHERE id = %s",
+                               (match_id,))
+            conn.commit()
+        self.assertIn((match_id, "expired", 101, 102), self.rps.advance_due(self.group_id))
+        self.assertEqual(self.rps.get_bet(match_id, 103)["payout_cents"], 3000)
+        self.assertEqual(self.db.get_wallet_balance(self.group_id, 103), Decimal("980"))
+        self.assertEqual(self.rps.advance_due(self.group_id), [])
+        self.assertEqual(self.db.get_wallet_balance(self.group_id, 103), Decimal("980"))
 
     def test_one_hour_deadlines_and_refund_before_moves_open(self):
         status, pending_id = self.rps.create(self.group_id, 101, 102, 5000)
