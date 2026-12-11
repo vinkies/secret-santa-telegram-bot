@@ -10,6 +10,7 @@ logger = logging.getLogger(__name__)
 MOVES = ("rock", "paper", "scissors")
 BEATS = {"rock": "scissors", "scissors": "paper", "paper": "rock"}
 MAX_CENTS = 100_000_000
+DRAW_SIDE_ID = 0
 
 
 def winner(challenger_id, opponent_id, challenger_move, opponent_move):
@@ -219,7 +220,10 @@ class RpsStore:
                     if not match or match["status"] not in ("betting", "active") \
                             or match["expires_at"] <= datetime.now(timezone.utc):
                         return "closed"
-                    if user_id in (match["challenger_id"], match["opponent_id"]) or side_id not in (match["challenger_id"], match["opponent_id"]):
+                    allowed_sides = (match["challenger_id"], match["opponent_id"])
+                    if match["draw_bets_enabled"]:
+                        allowed_sides += (DRAW_SIDE_ID,)
+                    if user_id in (match["challenger_id"], match["opponent_id"]) or side_id not in allowed_sides:
                         return "invalid"
                     balance = self._wallet(cursor, group_id, user_id)
                     if balance is None:
@@ -293,13 +297,19 @@ class RpsStore:
                     victor = winner(match["challenger_id"], match["opponent_id"],
                                     match["challenger_move"], match["opponent_move"])
                     if victor is None:
-                        self._refund(cursor, match)
+                        if match["draw_bets_enabled"]:
+                            for player_id in (match["challenger_id"], match["opponent_id"]):
+                                self._credit(cursor, group_id, player_id, match["stake_cents"])
+                        else:
+                            self._refund(cursor, match)
                     else:
                         self._credit(cursor, group_id, victor, match["stake_cents"] * 2)
+                    winning_side = victor if victor is not None else DRAW_SIDE_ID
+                    if victor is not None or match["draw_bets_enabled"]:
                         cursor.execute("SELECT bettor_id, side_id, amount_cents FROM rps_bets WHERE match_id = %s",
                                        (match_id,))
                         for bet in cursor.fetchall():
-                            if bet["side_id"] == victor:
+                            if bet["side_id"] == winning_side:
                                 payout = bet["amount_cents"] * 2
                                 self._credit(cursor, group_id, bet["bettor_id"], payout)
                                 cursor.execute("""
